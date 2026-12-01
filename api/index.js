@@ -21,7 +21,7 @@ module.exports = async (req, res) => {
   if (roomId) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
+      const timer = setTimeout(() => controller.abort(), 8000); // 4초 -> 8초로 여유 확보
 
       const response = await fetch(GAS_API_URL, {
         method: 'POST',
@@ -39,20 +39,20 @@ module.exports = async (req, res) => {
           const pageTitle = `${safeTitle} - 오늘부터 정산왕`;
           const ogDesc = `[${safeTitle}] 모임 정산방입니다. 지출을 입력하고 1원 오차 없이 최소 송금으로 정산하세요.`;
 
+          // 공백이나 '/>', '>' 형태에 상관없이 안전하게 치환
           html = html
-            .replace(/<title>.*?<\/title>/, `<title>${pageTitle}</title>`)
+            .replace(/<title>[\s\S]*?<\/title>/i, `<title>${pageTitle}</title>`)
             .replace(
-              /<meta property="og:title" content=".*?" \/>/,
+              /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
               `<meta property="og:title" content="${pageTitle}" />`
             )
             .replace(
-              /<meta property="og:description" content=".*?" \/>/,
+              /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
               `<meta property="og:description" content="${ogDesc}" />`
             );
         }
       }
     } catch (err) {
-      // GAS 조회 실패나 시간 초과 시 기본 타이틀로 안전하게 폴백
       console.error('OG metadata fetch error:', err.message);
     }
   }
