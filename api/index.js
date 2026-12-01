@@ -36,7 +36,7 @@ module.exports = async (req, res) => {
         const json = await response.json();
         if (json.ok && json.data && json.data.exists && json.data.title) {
           const safeTitle = escapeHtml(json.data.title);
-          const pageTitle = `${safeTitle} - 오늘부터 정산왕`;
+          const pageTitle = `${safeTitle} - 정산왕`;
           const ogDesc = `[${safeTitle}] 모임 정산방입니다. 지출을 입력하고 1원 오차 없이 최소 송금으로 정산하세요.`;
 
           // 공백이나 '/>', '>' 형태에 상관없이 안전하게 치환
