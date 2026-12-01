@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>모임 정산기 (더치페이)</title>
+  <meta property="og:title" content="모임 정산기 (더치페이)" />
+  <meta property="og:description" content="링크를 공유해 친구들과 함께 지출을 입력하고 1원 오차 없이 최소 송금으로 정산하세요." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; }
+    .fade-in { animation: fadeIn 0.2s ease-in-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <div id="loadingOverlay" class="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px] z-50 hidden items-center justify-center">
+    <div class="bg-white px-5 py-3.5 rounded-xl shadow-lg flex items-center gap-3">
+      <div class="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+      <span id="loadingText" class="text-sm font-medium text-slate-700">시트와 동기화 중...</span>
+    </div>
+  </div>
+
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden bg-slate-800 text-white text-sm px-4 py-2.5 rounded-full shadow-lg"></div>
+
+  <div id="app" class="max-w-5xl mx-auto px-4 py-6"></div>
+
+  <div id="testModal" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-slate-900">정산 엔진 단위 테스트 검증</h3>
+        <button onclick="closeTestModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+      </div>
+      <div id="testResults" class="space-y-2.5 text-sm"></div>
+      <div class="mt-5 text-right">
+        <button onclick="closeTestModal()" class="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium hover:bg-slate-700">닫기</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+// =========================================================================
+// 1. API 설정 및 전역 상태
+// =========================================================================
+const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwzAgWaZeBDhIHaXt5bKcOhb2E1ZuSPO7yXKdQOkt2DY3s_mgLYuJiUqKFxui_nmsZGow/exec';
+
+const urlParams = new URLSearchParams(window.location.search);
+const INITIAL_ROOM_ID = (urlParams.get('room') || '').trim();
+
+const state = {
+  roomId: INITIAL_ROOM_ID,
+  title: '',
+  participants: [],
+  expenses: [],
+  syncedAt: null,
+  editingExpenseId: null,
+  form: {
+    title: '',
+    payments: [{ participantId: '', amount: '' }],
+    splitTargets: []
+  }
+};
+
+// =========================================================================
+// 2. 핵심 정산 엔진 (1원 단위 Zero-Sum 보장)
+// =========================================================================
+function calculateSettlement(participants, expenses) {
+  const paidMap = {};
+  const shareMap = {};
+  participants.forEach(p => {
+    paidMap[p.id] = 0;
+    shareMap[p.id] = 0;
+  });
+
+  let totalExpense = 0;
+  const warnings = [];
+
+  expenses.forEach(exp => {
+    const validPayments = (exp.payments || []).filter(
+      p => paidMap.hasOwnProperty(p.participantId) && Number.isInteger(p.amount) && p.amount > 0
+    );
+    const expTotal = validPayments.reduce((sum, p) => sum + p.amount, 0);
+    totalExpense += expTotal;
+
+    validPayments.forEach(p => {
+      paidMap[p.participantId] += p.amount;
+    });
+
+    const validTargets = (exp.splitTargets || []).filter(id => shareMap.hasOwnProperty(id));
+    if (validTargets.length === 0) {
+      warnings.push({
+        expenseId: exp.id,
+        title: exp.title,
+        message: '정산 대상자가 0명입니다. 부담 금액에 반영되지 않았습니다.'
+      });
+      return;
+    }
+
+    const count = validTargets.length;
+    const baseShare = Math.floor(expTotal / count);
+    const remainder = expTotal % count;
+
+    validTargets.forEach((pid, idx) => {
+      shareMap[pid] += baseShare + (idx < remainder ? 1 : 0);
+    });
+  });
+
+  const balances = participants.map(p => {
+    const paid = paidMap[p.id] || 0;
+    const share = shareMap[p.id] || 0;
+    return { id: p.id, name: p.name, paid, share, net: paid - share };
+  });
+
+  const netSum = balances.reduce((s, b) => s + b.net, 0);
+
+  const creditors = balances
+    .filter(b => b.net > 0)
+    .map(b => ({ id: b.id, name: b.name, amount: b.net }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const debtors = balances
+    .filter(b => b.net < 0)
+    .map(b => ({ id: b.id, name: b.name, amount: -b.net }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const transfers = [];
+  let i = 0, j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const debtor = debtors[i];
+    const creditor = creditors[j];
+    const amount = Math.min(debtor.amount, creditor.amount);
+
+    if (amount > 0) {
+      transfers.push({
+        fromId: debtor.id, fromName: debtor.name,
+        toId: creditor.id, toName: creditor.name,
+        amount
+      });
+    }
+
+    debtor.amount -= amount;
+    creditor.amount -= amount;
+    if (debtor.amount === 0) i++;
+    if (creditor.amount === 0) j++;
+  }
+
+  return { totalExpense, balances, transfers, warnings, netSum };
+}
+
+// =========================================================================
+// 3. 내장 단위 테스트
+// =========================================================================
+function runUnitTests() {
+  const results = [];
+  const assert = (name, cond, detail) => results.push({ name, pass: Boolean(cond), detail });
+
+  {
+    const ps = Array.from({ length: 7 }, (_, i) => ({ id: 'p' + (i + 1), name: '참여자' + (i + 1) }));
+    const ex = [{ id: 'e1', title: '저녁', payments: [{ participantId: 'p1', amount: 106000 }], splitTargets: ps.map(p => p.id) }];
+    const r = calculateSettlement(ps, ex);
+    const shares = r.balances.map(b => b.share);
+    const sumShare = shares.reduce((a, b) => a + b, 0);
+    assert('1. Zero-Sum 검증 (순잔액 총합 = 0원)', r.netSum === 0, `순잔액 합계: ${r.netSum}원`);
+    assert('2. 나머지 1원 배분 (106,000원 / 7명)', sumShare === 106000 && shares[0] === 15143 && shares[6] === 15142,
+      `분배 결과: ${shares[0].toLocaleString()}원(6명) + ${shares[6].toLocaleString()}원(1명) = ${sumShare.toLocaleString()}원`);
+  }
+
+  {
+    const ps = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
+    const ex = [{ id: 'e1', title: '숙소', payments: [{ participantId: 'a', amount: 100000 }, { participantId: 'b', amount: 50000 }], splitTargets: ['a', 'b', 'c'] }];
+    const r = calculateSettlement(ps, ex);
+    const aNet = r.balances.find(x => x.id === 'a').net;
+    const bNet = r.balances.find(x => x.id === 'b').net;
+    const cNet = r.balances.find(x => x.id === 'c').net;
+    assert('3. 복수 선결제 처리 (A:10만, B:5만 / 3명)', aNet === 50000 && bNet === 0 && cNet === -50000 && r.transfers.length === 1,
+      `순잔액 A:${aNet}, B:${bNet}, C:${cNet} / 최소송금 ${r.transfers.length}건`);
+  }
+
+  {
+    const ps = [{ id: 'a', name: '성현' }, { id: 'b', name: '재성' }, { id: 'c', name: '민수' }];
+    const ex = [{ id: 'e1', title: '대리결제', payments: [{ participantId: 'a', amount: 30000 }], splitTargets: ['b', 'c'] }];
+    const r = calculateSettlement(ps, ex);
+    const aNet = r.balances.find(x => x.id === 'a').net;
+    const bNet = r.balances.find(x => x.id === 'b').net;
+    assert('4. 대리 결제 (결제자 제외 정산)', aNet === 30000 && bNet === -15000 && r.netSum === 0,
+      `성현(결제자) 순잔액 +${aNet.toLocaleString()}원, 재성/민수 각 ${bNet.toLocaleString()}원`);
+  }
+
+  {
+    const ps = [{ id: 'a', name: 'A' }];
+    const ex = [{ id: 'e1', title: '대상자없음', payments: [{ participantId: 'a', amount: 10000 }], splitTargets: [] }];
+    const r = calculateSettlement(ps, ex);
+    const hasInvalid = r.balances.some(b => Number.isNaN(b.net) || !Number.isFinite(b.net));
+    assert('5. 정산 대상자 0명 예외 방어', !hasInvalid && r.warnings.length === 1, `NaN/Infinity 없음, 경고 ${r.warnings.length}건 정상 감지`);
+  }
+
+  document.getElementById('testResults').innerHTML = results.map(r => `
+    <div class="p-3 rounded-lg border ${r.pass ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}">
+      <div class="font-semibold ${r.pass ? 'text-emerald-800' : 'text-rose-800'}">${r.pass ? '✅ PASS' : '❌ FAIL'} · ${escapeHtml(r.name)}</div>
+      <div class="text-xs mt-1 text-slate-600">${escapeHtml(r.detail)}</div>
+    </div>
+  `).join('');
+
+  document.getElementById('testModal').classList.remove('hidden');
+  document.getElementById('testModal').classList.add('flex');
+}
+
+function closeTestModal() {
+  document.getElementById('testModal').classList.add('hidden');
+  document.getElementById('testModal').classList.remove('flex');
+}
+
+// =========================================================================
+// 4. 유틸리티 & GAS Fetch API 래퍼
+// =========================================================================
+function escapeHtml(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function formatWon(n) {
+  return Number(n || 0).toLocaleString('ko-KR') + '원';
+}
+
+function showLoading(msg = '시트와 동기화 중...') {
+  document.getElementById('loadingText').textContent = msg;
+  const el = document.getElementById('loadingOverlay');
+  el.classList.remove('hidden');
+  el.classList.add('flex');
+}
+
+function hideLoading() {
+  const el = document.getElementById('loadingOverlay');
+  el.classList.add('hidden');
+  el.classList.remove('flex');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.add('hidden'), 2500);
+}
+
+function copyToClipboard(text, successMsg) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => fallbackCopy(text, successMsg));
+  } else {
+    fallbackCopy(text, successMsg);
+  }
+}
+
+function fallbackCopy(text, successMsg) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  try {
+    document.execCommand('copy');
+    showToast(successMsg);
+  } catch (e) {
+    alert('복사에 실패했습니다. 직접 복사해 주세요:\n\n' + text);
+  }
+  document.body.removeChild(ta);
+}
+
+/** GAS JSON API 호출 (text/plain으로 CORS preflight 회피) */
+async function callApi(action, payload = {}) {
+  const res = await fetch(GAS_API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action, ...payload })
+  });
+  if (!res.ok) throw new Error(`서버 응답 오류 (${res.status})`);
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || '알 수 없는 서버 오류가 발생했습니다.');
+  return json.data;
+}
+
+function updateBrowserUrl(roomId) {
+  const url = new URL(window.location.href);
+  if (roomId) url.searchParams.set('room', roomId);
+  else url.searchParams.delete('room');
+  window.history.replaceState({}, '', url.toString());
+}
+
+function getShareUrl() {
+  return `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(state.roomId)}`;
+}
+
+// =========================================================================
+// 5. 액션 핸들러
+// =========================================================================
+async function handleCreateRoom(e) {
+  e.preventDefault();
+  const title = document.getElementById('newRoomTitle').value.trim() || '새 모임 정산';
+  showLoading('새 정산방을 만드는 중...');
+  try {
+    const res = await callApi('createRoom', { title });
+    state.roomId = res.roomId;
+    state.title = res.title;
+    state.participants = [];
+    state.expenses = [];
+    state.syncedAt = new Date().toISOString();
+    updateBrowserUrl(state.roomId);
+    resetExpenseForm();
+    render();
+    showToast('정산방이 생성되었습니다! 링크를 공유해 보세요.');
+  } catch (err) {
+    alert('방 생성 실패: ' + err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function handleJoinRoom(e) {
+  e.preventDefault();
+  const raw = document.getElementById('joinRoomInput').value.trim();
+  if (!raw) return;
+  const match = raw.match(/[?&]room=([^&]+)/);
+  const roomId = match ? decodeURIComponent(match[1]) : raw;
+  await loadRoom(roomId);
+}
+
+async function loadRoom(roomId) {
+  showLoading('방 데이터를 불러오는 중...');
+  try {
+    const res = await callApi('getRoomData', { roomId });
+    if (!res || !res.exists) {
+      alert('존재하지 않는 방 코드입니다: ' + roomId);
+      state.roomId = '';
+      updateBrowserUrl('');
+      render();
+      return;
+    }
+    state.roomId = res.roomId;
+    state.title = res.title;
+    state.participants = res.participants || [];
+    state.expenses = res.expenses || [];
+    state.syncedAt = res.syncedAt;
+    updateBrowserUrl(state.roomId);
+    if (!state.editingExpenseId) resetExpenseForm();
+    render();
+  } catch (err) {
+    alert('불러오기 실패: ' + err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+function leaveRoom() {
+  state.roomId = '';
+  updateBrowserUrl('');
+  render();
+}
+
+async function handleAddParticipant(e) {
+  e.preventDefault();
+  const input = document.getElementById('participantNameInput');
+  const name = input.value.trim();
+  if (!name) return;
+  if (state.participants.some(p => p.name === name)) {
+    if (!confirm(`'${name}' 이름이 이미 있습니다. 중복 추가할까요?`)) return;
+  }
+
+  showLoading('참여자 추가 중...');
+  try {
+    const res = await callApi('addParticipant', { roomId: state.roomId, name });
+    applyRoomData(res);
+    showToast(`${name} 님이 추가되었습니다.`);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function handleDeleteParticipant(pid) {
+  const person = state.participants.find(p => p.id === pid);
+  if (!person) return;
+
+  const isUsed = state.expenses.some(
+    ex => ex.payments.some(p => p.participantId === pid) || ex.splitTargets.includes(pid)
+  );
+  const msg = isUsed
+    ? `'${person.name}' 님은 이미 지출 내역에 포함되어 있습니다.\n삭제하면 해당 지출의 결제/정산 대상에서도 제외됩니다. 계속할까요?`
+    : `'${person.name}' 님을 참여자에서 삭제할까요?`;
+
+  if (!confirm(msg)) return;
+
+  showLoading('참여자 삭제 중...');
+  try {
+    const res = await callApi('deleteParticipant', { roomId: state.roomId, participantId: pid });
+    applyRoomData(res);
+    showToast(`${person.name} 님이 삭제되었습니다.`);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+function resetExpenseForm() {
+  state.editingExpenseId = null;
+  const firstId = state.participants[0] ? state.participants[0].id : '';
+  state.form = {
+    title: '',
+    payments: [{ participantId: firstId, amount: '' }],
+    splitTargets: state.participants.map(p => p.id)
+  };
+}
+
+function syncFormFromDom() {
+  const titleEl = document.getElementById('expTitle');
+  if (titleEl) state.form.title = titleEl.value;
+
+  const payRows = document.querySelectorAll('[data-pay-idx]');
+  if (payRows.length > 0) {
+    state.form.payments = Array.from(payRows).map(row => ({
+      participantId: row.querySelector('select').value,
+      amount: row.querySelector('input').value
+    }));
+  }
+
+  const splitBoxes = document.querySelectorAll('input[name="splitTarget"]');
+  if (splitBoxes.length > 0) {
+    state.form.splitTargets = Array.from(splitBoxes).filter(cb => cb.checked).map(cb => cb.value);
+  }
+}
+
+function addPayerRow() {
+  syncFormFromDom();
+  const defaultId = state.participants[0] ? state.participants[0].id : '';
+  state.form.payments.push({ participantId: defaultId, amount: '' });
+  render();
+}
+
+function removePayerRow(idx) {
+  syncFormFromDom();
+  if (state.form.payments.length <= 1) return;
+  state.form.payments.splice(idx, 1);
+  render();
+}
+
+function toggleAllSplits(selectAll) {
+  syncFormFromDom();
+  state.form.splitTargets = selectAll ? state.participants.map(p => p.id) : [];
+  render();
+}
+
+function startEditExpense(expId) {
+  const exp = state.expenses.find(e => e.id === expId);
+  if (!exp) return;
+  state.editingExpenseId = exp.id;
+  state.form = {
+    title: exp.title,
+    payments: exp.payments.map(p => ({ participantId: p.participantId, amount: String(p.amount) })),
+    splitTargets: [...exp.splitTargets]
+  };
+  render();
+  document.getElementById('expenseFormCard')?.scrollIntoView({ behavior: 'smooth' });
+}
+
+async function handleSaveExpense(e) {
+  e.preventDefault();
+  syncFormFromDom();
+
+  const title = state.form.title.trim();
+  if (!title) return alert('지출 항목명을 입력해 주세요.');
+
+  const payments = [];
+  for (const p of state.form.payments) {
+    const amt = Number(String(p.amount).replace(/,/g, ''));
+    if (!p.participantId) return alert('결제자를 선택해 주세요.');
+    if (!Number.isInteger(amt) || amt <= 0) return alert('결제 금액은 1원 이상의 양의 정수로 입력해 주세요.');
+    payments.push({ participantId: p.participantId, amount: amt });
+  }
+
+  if (state.form.splitTargets.length === 0) {
+    if (!confirm('정산 대상자가 0명입니다. 경고 상태로 저장할까요?')) return;
+  }
+
+  showLoading(state.editingExpenseId ? '지출 수정 중...' : '지출 저장 중...');
+  try {
+    const res = await callApi('saveExpense', {
+      roomId: state.roomId,
+      expense: {
+        id: state.editingExpenseId,
+        title,
+        payments,
+        splitTargets: state.form.splitTargets
+      }
+    });
+    state.editingExpenseId = null;
+    applyRoomData(res);
+    showToast('지출 내역이 저장되었습니다.');
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function handleDeleteExpense(expId) {
+  if (!confirm('이 지출 항목을 삭제할까요?')) return;
+  showLoading('지출 삭제 중...');
+  try {
+    const res = await callApi('deleteExpense', { roomId: state.roomId, expenseId: expId });
+    if (state.editingExpenseId === expId) state.editingExpenseId = null;
+    applyRoomData(res);
+    showToast('지출 항목이 삭제되었습니다.');
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+function applyRoomData(res) {
+  state.participants = res.participants || [];
+  state.expenses = res.expenses || [];
+  state.syncedAt = res.syncedAt;
+  resetExpenseForm();
+  render();
+}
+
+// =========================================================================
+// 6. 편의 기능
+// =========================================================================
+function copyKakaoSummary() {
+  const { totalExpense, balances, transfers } = calculateSettlement(state.participants, state.expenses);
+  const lines = [
+    `[${state.title}] 정산 결과`,
+    `총 지출: ${formatWon(totalExpense)} (${state.expenses.length}건)`,
+    '',
+    '💸 송금 안내'
+  ];
+
+  if (transfers.length === 0) lines.push('- 정산할 송금 내역이 없습니다.');
+  else transfers.forEach(t => lines.push(`• ${t.fromName} → ${t.toName}: ${formatWon(t.amount)}`));
+
+  lines.push('', '📊 개인별 내역 (결제 / 부담 / 순잔액)');
+  balances.forEach(b => {
+    const sign = b.net > 0 ? '+' : '';
+    lines.push(`• ${b.name}: 결제 ${formatWon(b.paid)} / 부담 ${formatWon(b.share)} (${sign}${formatWon(b.net)})`);
+  });
+
+  lines.push('', `🔗 정산방 링크: ${getShareUrl()}`);
+  copyToClipboard(lines.join('\n'), '카카오톡용 정산 결과가 복사되었습니다!');
+}
+
+async function handleLoadSample() {
+  if ((state.participants.length > 0 || state.expenses.length > 0) &&
+      !confirm('현재 방의 데이터를 샘플 데이터로 덮어쓸까요?')) return;
+
+  const sample = {
+    participants: [
+      { id: 'p_1', name: '성현' }, { id: 'p_2', name: '재성' },
+      { id: 'p_3', name: '민수' }, { id: 'p_4', name: '지은' }
+    ],
+    expenses: [
+      { id: 'e_1', title: '에어비앤비 숙소 (복수결제)', payments: [{ participantId: 'p_1', amount: 200000 }, { participantId: 'p_4', amount: 120000 }], splitTargets: ['p_1', 'p_2', 'p_3', 'p_4'] },
+      { id: 'e_2', title: '저녁 흑돼지 (1원 분배 테스트)', payments: [{ participantId: 'p_1', amount: 100000 }], splitTargets: ['p_1', 'p_2', 'p_3'] },
+      { id: 'e_3', title: '카페 & 디저트', payments: [{ participantId: 'p_3', amount: 34500 }], splitTargets: ['p_1', 'p_2', 'p_3', 'p_4'] }
+    ]
+  };
+
+  showLoading('샘플 데이터 저장 중...');
+  try {
+    const res = await callApi('replaceRoomData', { roomId: state.roomId, payload: sample });
+    applyRoomData(res);
+    showToast('샘플 데이터가 적용되었습니다.');
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function handleResetRoom() {
+  if (!confirm('이 방의 모든 참여자와 지출 내역을 초기화할까요?')) return;
+  showLoading('초기화 중...');
+  try {
+    const res = await callApi('replaceRoomData', { roomId: state.roomId, payload: { participants: [], expenses: [] } });
+    applyRoomData(res);
+    showToast('방 데이터가 초기화되었습니다.');
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    hideLoading();
+  }
+}
+
+function handleExportJson() {
+  const data = { title: state.title, participants: state.participants, expenses: state.expenses };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `settlement_${state.roomId}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function handleImportJson(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (!Array.isArray(parsed.participants) || !Array.isArray(parsed.expenses)) {
+        throw new Error('올바른 정산 JSON 형식이 아닙니다.');
+      }
+      if (!confirm('불러온 JSON 데이터로 현재 방을 덮어쓸까요?')) return;
+      showLoading('JSON 데이터 반영 중...');
+      const res = await callApi('replaceRoomData', { roomId: state.roomId, payload: parsed });
+      applyRoomData(res);
+      showToast('JSON 데이터를 불러왔습니다.');
+    } catch (err) {
+      alert('JSON 불러오기 오류: ' + err.message);
+    } finally {
+      hideLoading();
+      event.target.value = '';
+    }
+  };
+  reader.readAsText(file);
+}
+
+// =========================================================================
+// 7. 화면 렌더링
+// =========================================================================
+function render() {
+  const root = document.getElementById('app');
+
+  if (!state.roomId) {
+    root.innerHTML = `
+      <div class="max-w-md mx-auto mt-10 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 fade-in">
+        <div class="text-center mb-6">
+          <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 text-2xl mb-3">🧾</div>
+          <h1 class="text-2xl font-bold text-slate-900">모임 정산기</h1>
+          <p class="text-sm text-slate-500 mt-1">링크를 공유해 친구들과 함께 지출을 입력하고<br/>1원 오차 없이 최소 송금으로 정산하세요.</p>
+        </div>
+
+        <form onsubmit="handleCreateRoom(event)" class="space-y-3">
+          <label class="block text-xs font-semibold text-slate-600">새 정산방 만들기</label>
+          <input id="newRoomTitle" type="text" placeholder="예: 12월 제주도 여행, 연말 송년회"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <button type="submit"
+            class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-sm transition">
+            새 정산방 생성하기
+          </button>
+        </form>
+
+        <div class="my-6 flex items-center gap-3 text-xs text-slate-400">
+          <div class="flex-1 h-px bg-slate-200"></div><span>또는</span><div class="flex-1 h-px bg-slate-200"></div>
+        </div>
+
+        <form onsubmit="handleJoinRoom(event)" class="space-y-2.5">
+          <label class="block text-xs font-semibold text-slate-600">기존 방 코드 / 링크로 입장</label>
+          <div class="flex gap-2">
+            <input id="joinRoomInput" type="text" placeholder="방 코드 또는 공유 링크 붙여넣기"
+              class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400" />
+            <button type="submit"
+              class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl text-sm">입장</button>
+          </div>
+        </form>
+      </div>
+    `;
+    return;
+  }
+
+  const calc = calculateSettlement(state.participants, state.expenses);
+  const pMap = Object.fromEntries(state.participants.map(p => [p.id, p.name]));
+
+  root.innerHTML = `
+    <header class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 mb-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xl font-bold text-slate-900">${escapeHtml(state.title)}</h1>
+            <span class="px-2 py-0.5 text-xs font-mono bg-slate-100 text-slate-600 rounded-md">방 코드: ${escapeHtml(state.roomId)}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">구글 시트 자동 저장 · 친구가 입력했다면 <b>새로고침</b>을 눌러 반영하세요.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="copyToClipboard(getShareUrl(), '공유 링크가 복사되었습니다! 카톡방에 붙여넣으세요.')"
+            class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg">
+            🔗 공유 링크 복사
+          </button>
+          <button onclick="loadRoom(state.roomId)"
+            class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">
+            🔄 새로고침
+          </button>
+          <button onclick="runUnitTests()"
+            class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold rounded-lg">
+            🧪 정산 엔진 검증
+          </button>
+          <button onclick="leaveRoom()"
+            class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-xs font-medium rounded-lg">
+            방 나가기
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
+        <button onclick="handleLoadSample()" class="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md">샘플 불러오기</button>
+        <button onclick="handleExportJson()" class="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md">JSON 내보내기</button>
+        <label class="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md cursor-pointer">
+          JSON 불러오기
+          <input type="file" accept=".json" onchange="handleImportJson(event)" class="hidden" />
+        </label>
+        <button onclick="handleResetRoom()" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-md ml-auto">전체 초기화</button>
+      </div>
+    </header>
+
+    ${calc.warnings.length > 0 ? `
+      <div class="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1">
+        <div class="font-bold">⚠️ 정산 제외 항목 경고</div>
+        ${calc.warnings.map(w => `<div>• <b>${escapeHtml(w.title)}</b>: ${escapeHtml(w.message)}</div>`).join('')}
+      </div>
+    ` : ''}
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-5 space-y-5">
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+          <h2 class="text-sm font-bold text-slate-800 mb-3">1. 참여자 관리 (${state.participants.length}명)</h2>
+          <form onsubmit="handleAddParticipant(event)" class="flex gap-2 mb-3">
+            <input id="participantNameInput" type="text" placeholder="이름 입력 (예: 성현)"
+              class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <button type="submit" class="px-4 py-2 bg-slate-900 hover:bg-slate-700 text-white text-sm font-medium rounded-lg">추가</button>
+          </form>
+          <div class="flex flex-wrap gap-1.5">
+            ${state.participants.length === 0
+              ? '<p class="text-xs text-slate-400">참여자를 먼저 추가해 주세요.</p>'
+              : state.participants.map(p => `
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-medium">
+                  ${escapeHtml(p.name)}
+                  <button onclick="handleDeleteParticipant('${p.id}')" class="text-slate-400 hover:text-rose-600 font-bold">&times;</button>
+                </span>
+              `).join('')
+            }
+          </div>
+        </section>
+
+        <section id="expenseFormCard" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold text-slate-800">2. ${state.editingExpenseId ? '지출 항목 수정' : '지출 항목 추가'}</h2>
+            ${state.editingExpenseId ? `<button onclick="resetExpenseForm(); render();" class="text-xs text-slate-500 underline">수정 취소</button>` : ''}
+          </div>
+
+          ${state.participants.length === 0 ? `
+            <p class="text-xs text-slate-400 py-4 text-center">참여자를 1명 이상 추가하면 지출을 입력할 수 있습니다.</p>
+          ` : `
+            <form onsubmit="handleSaveExpense(event)" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">항목명</label>
+                <input id="expTitle" type="text" value="${escapeHtml(state.form.title)}" placeholder="예: 숙소, 렌터카, 저녁 식사"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="text-xs font-semibold text-slate-600">결제자 및 금액 (원)</label>
+                  <button type="button" onclick="addPayerRow()" class="text-xs text-indigo-600 font-semibold hover:underline">+ 결제자 추가</button>
+                </div>
+                <div class="space-y-2">
+                  ${state.form.payments.map((pay, idx) => `
+                    <div data-pay-idx="${idx}" class="flex gap-2 items-center">
+                      <select class="w-1/3 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white">
+                        ${state.participants.map(p => `<option value="${p.id}" ${p.id === pay.participantId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+                      </select>
+                      <input type="number" min="1" step="1" value="${escapeHtml(pay.amount)}" placeholder="금액"
+                        class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm text-right" />
+                      ${state.form.payments.length > 1 ? `<button type="button" onclick="removePayerRow(${idx})" class="px-2 py-1 text-rose-500 hover:bg-rose-50 rounded text-sm font-bold">&times;</button>` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="text-xs font-semibold text-slate-600">정산 대상자 (1/N)</label>
+                  <div class="space-x-2 text-xs">
+                    <button type="button" onclick="toggleAllSplits(true)" class="text-indigo-600 hover:underline">전체 선택</button>
+                    <button type="button" onclick="toggleAllSplits(false)" class="text-slate-400 hover:underline">전체 해제</button>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  ${state.participants.map(p => {
+                    const checked = state.form.splitTargets.includes(p.id);
+                    return `
+                      <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300 text-indigo-800 font-medium' : 'bg-white border-slate-200 text-slate-600'}">
+                        <input type="checkbox" name="splitTarget" value="${p.id}" ${checked ? 'checked' : ''} class="accent-indigo-600" />
+                        <span class="truncate">${escapeHtml(p.name)}</span>
+                      </label>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-sm transition">
+                ${state.editingExpenseId ? '수정 내용 저장' : '지출 항목 추가'}
+              </button>
+            </form>
+          `}
+        </section>
+      </div>
+
+      <div class="lg:col-span-7 space-y-5">
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+            <div>
+              <div class="text-xs text-slate-500">모임 총 지출</div>
+              <div class="text-2xl font-extrabold text-slate-900">${formatWon(calc.totalExpense)}</div>
+            </div>
+            <button onclick="copyKakaoSummary()"
+              class="px-4 py-2 bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold rounded-xl text-xs shadow-sm">
+              💬 정산 결과 텍스트 복사
+            </button>
+          </div>
+
+          <div class="mt-4">
+            <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">최소 송금 가이드 (Greedy)</h3>
+            ${calc.transfers.length === 0 ? `
+              <p class="text-xs text-slate-400 bg-slate-50 rounded-xl p-3">정산할 송금 내역이 없습니다.</p>
+            ` : `
+              <div class="space-y-2">
+                ${calc.transfers.map(t => `
+                  <div class="flex items-center justify-between px-3.5 py-2.5 bg-indigo-50/70 border border-indigo-100 rounded-xl text-sm">
+                    <div class="font-medium text-slate-800">
+                      <span class="font-bold text-rose-600">${escapeHtml(t.fromName)}</span>
+                      <span class="mx-1.5 text-slate-400">→</span>
+                      <span class="font-bold text-emerald-600">${escapeHtml(t.toName)}</span>
+                    </div>
+                    <div class="font-bold text-indigo-700">${formatWon(t.amount)}</div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+
+          <div class="mt-5">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider">개인별 정산 내역</h3>
+              <span class="text-[11px] text-slate-400">순잔액 합계: ${formatWon(calc.netSum)} (Zero-Sum)</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-200 text-slate-500">
+                    <th class="py-2 font-semibold">이름</th>
+                    <th class="py-2 font-semibold text-right">총 결제</th>
+                    <th class="py-2 font-semibold text-right">총 부담</th>
+                    <th class="py-2 font-semibold text-right">최종 정산</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${calc.balances.map(b => `
+                    <tr>
+                      <td class="py-2.5 font-semibold text-slate-800">${escapeHtml(b.name)}</td>
+                      <td class="py-2.5 text-right text-slate-600">${formatWon(b.paid)}</td>
+                      <td class="py-2.5 text-right text-slate-600">${formatWon(b.share)}</td>
+                      <td class="py-2.5 text-right font-bold ${b.net > 0 ? 'text-emerald-600' : b.net < 0 ? 'text-rose-600' : 'text-slate-400'}">
+                        ${b.net > 0 ? `+${formatWon(b.net)} (받을 돈)` : b.net < 0 ? `${formatWon(b.net)} (보낼 돈)` : '0원'}
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+          <h2 class="text-sm font-bold text-slate-800 mb-3">지출 내역 (${state.expenses.length}건)</h2>
+          ${state.expenses.length === 0 ? `
+            <p class="text-xs text-slate-400 text-center py-6">등록된 지출 내역이 없습니다.</p>
+          ` : `
+            <div class="space-y-2.5">
+              ${state.expenses.map(ex => {
+                const total = ex.payments.reduce((s, p) => s + p.amount, 0);
+                const payersText = ex.payments.map(p => `${pMap[p.participantId] || '?'}(${formatWon(p.amount)})`).join(', ');
+                const targetsText = ex.splitTargets.map(id => pMap[id] || '?').join(', ');
+                return `
+                  <div class="p-3 rounded-xl border border-slate-200 hover:border-slate-300 transition">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <div class="font-bold text-sm text-slate-900">${escapeHtml(ex.title)}</div>
+                        <div class="text-xs text-slate-500 mt-1">💳 결제: ${escapeHtml(payersText)}</div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                          👥 대상(${ex.splitTargets.length}명): ${ex.splitTargets.length === 0 ? '<span class="text-amber-600 font-semibold">없음 (정산 제외)</span>' : escapeHtml(targetsText)}
+                        </div>
+                      </div>
+                      <div class="text-right shrink-0">
+                        <div class="font-bold text-sm text-slate-900">${formatWon(total)}</div>
+                        <div class="mt-1.5 space-x-2 text-xs">
+                          <button onclick="startEditExpense('${ex.id}')" class="text-indigo-600 hover:underline">수정</button>
+                          <button onclick="handleDeleteExpense('${ex.id}')" class="text-rose-500 hover:underline">삭제</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </section>
+      </div>
+    </div>
+  `;
+}
+
+if (state.roomId) {
+  loadRoom(state.roomId);
+} else {
+  render();
+}
+</script>
+</body>
+</html>
