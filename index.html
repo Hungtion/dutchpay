@@ -15,17 +15,21 @@
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen">
 
+  <!-- 초기 입장/새로고침용 로딩 오버레이 -->
   <div id="loadingOverlay" class="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px] z-50 hidden items-center justify-center">
     <div class="bg-white px-5 py-3.5 rounded-xl shadow-lg flex items-center gap-3">
       <div class="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
-      <span id="loadingText" class="text-sm font-medium text-slate-700">시트와 동기화 중...</span>
+      <span id="loadingText" class="text-sm font-medium text-slate-700">불러오는 중...</span>
     </div>
   </div>
 
+  <!-- 토스트 알림 -->
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden bg-slate-800 text-white text-sm px-4 py-2.5 rounded-full shadow-lg"></div>
 
+  <!-- 메인 컨테이너 -->
   <div id="app" class="max-w-5xl mx-auto px-4 py-6"></div>
 
+  <!-- 단위 테스트 결과 모달 -->
   <div id="testModal" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 fade-in">
       <div class="flex items-center justify-between mb-4">
@@ -61,6 +65,58 @@ const state = {
     splitTargets: []
   }
 };
+
+// 백그라운드 순차 동기화 큐 (Optimistic UI용)
+let syncQueue = Promise.resolve();
+let pendingSyncCount = 0;
+const tempIdMap = {};
+
+function resolveId(id) {
+  return tempIdMap[id] || id;
+}
+
+function replaceIdInState(oldId, newId) {
+  if (!oldId || !newId || oldId === newId) return;
+  tempIdMap[oldId] = newId;
+
+  state.participants.forEach(p => { if (p.id === oldId) p.id = newId; });
+  state.expenses.forEach(e => {
+    if (e.id === oldId) e.id = newId;
+    e.payments.forEach(p => { if (p.participantId === oldId) p.participantId = newId; });
+    e.splitTargets = e.splitTargets.map(id => (id === oldId ? newId : id));
+  });
+  if (state.editingExpenseId === oldId) state.editingExpenseId = newId;
+  state.form.payments.forEach(p => { if (p.participantId === oldId) p.participantId = newId; });
+  state.form.splitTargets = state.form.splitTargets.map(id => (id === oldId ? newId : id));
+}
+
+function updateSyncBadge() {
+  const badge = document.getElementById('syncBadge');
+  if (!badge) return;
+  if (pendingSyncCount > 0) {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200';
+    badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> 시트 저장 중 (${pendingSyncCount})`;
+  } else {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
+    badge.innerHTML = `✅ 시트 저장 완료`;
+  }
+}
+
+function enqueueSync(taskFn) {
+  pendingSyncCount++;
+  updateSyncBadge();
+
+  syncQueue = syncQueue
+    .then(() => taskFn())
+    .catch(err => {
+      console.error('동기화 오류:', err);
+      showToast('⚠️ 시트 저장 중 오류가 발생했습니다. 새로고침을 눌러 확인해 주세요.');
+    })
+    .finally(() => {
+      pendingSyncCount = Math.max(0, pendingSyncCount - 1);
+      updateSyncBadge();
+    });
+}
 
 // =========================================================================
 // 2. 핵심 정산 엔진 (1원 단위 Zero-Sum 보장)
@@ -222,7 +278,7 @@ function formatWon(n) {
   return Number(n || 0).toLocaleString('ko-KR') + '원';
 }
 
-function showLoading(msg = '시트와 동기화 중...') {
+function showLoading(msg = '불러오는 중...') {
   document.getElementById('loadingText').textContent = msg;
   const el = document.getElementById('loadingOverlay');
   el.classList.remove('hidden');
@@ -240,7 +296,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => el.classList.add('hidden'), 2500);
+  window._toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
 }
 
 function copyToClipboard(text, successMsg) {
@@ -268,7 +324,6 @@ function fallbackCopy(text, successMsg) {
   document.body.removeChild(ta);
 }
 
-/** GAS JSON API 호출 (text/plain으로 CORS preflight 회피) */
 async function callApi(action, payload = {}) {
   const res = await fetch(GAS_API_URL, {
     method: 'POST',
@@ -293,7 +348,7 @@ function getShareUrl() {
 }
 
 // =========================================================================
-// 5. 액션 핸들러
+// 5. 액션 핸들러 (Optimistic UI 적용)
 // =========================================================================
 async function handleCreateRoom(e) {
   e.preventDefault();
@@ -327,6 +382,10 @@ async function handleJoinRoom(e) {
 }
 
 async function loadRoom(roomId) {
+  if (pendingSyncCount > 0) {
+    showToast('저장 중인 작업이 끝난 뒤 새로고침합니다...');
+    await syncQueue;
+  }
   showLoading('방 데이터를 불러오는 중...');
   try {
     const res = await callApi('getRoomData', { roomId });
@@ -358,28 +417,45 @@ function leaveRoom() {
   render();
 }
 
-async function handleAddParticipant(e) {
+/** 참여자 즉시 추가 (쉼표로 여러 명 동시 추가 지원) */
+function handleAddParticipant(e) {
   e.preventDefault();
+  syncFormFromDom();
   const input = document.getElementById('participantNameInput');
-  const name = input.value.trim();
-  if (!name) return;
-  if (state.participants.some(p => p.name === name)) {
-    if (!confirm(`'${name}' 이름이 이미 있습니다. 중복 추가할까요?`)) return;
-  }
+  const raw = input.value.trim();
+  if (!raw) return;
 
-  showLoading('참여자 추가 중...');
-  try {
-    const res = await callApi('addParticipant', { roomId: state.roomId, name });
-    applyRoomData(res);
-    showToast(`${name} 님이 추가되었습니다.`);
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    hideLoading();
-  }
+  const names = raw.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean);
+  if (names.length === 0) return;
+
+  const addedItems = [];
+  names.forEach((name, idx) => {
+    const tempId = `tmp_p_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+    state.participants.push({ id: tempId, name });
+    if (!state.editingExpenseId) {
+      state.form.splitTargets.push(tempId);
+      if (state.form.payments.length > 0 && !state.form.payments[0].participantId) {
+        state.form.payments[0].participantId = tempId;
+      }
+    }
+    addedItems.push({ tempId, name });
+  });
+
+  render();
+  document.getElementById('participantNameInput')?.focus();
+
+  addedItems.forEach(({ tempId, name }) => {
+    enqueueSync(async () => {
+      const res = await callApi('addParticipant', { roomId: state.roomId, name });
+      const matched = [...(res.participants || [])].reverse().find(p => p.name === name);
+      if (matched) replaceIdInState(tempId, matched.id);
+    });
+  });
 }
 
-async function handleDeleteParticipant(pid) {
+/** 참여자 즉시 삭제 */
+function handleDeleteParticipant(pid) {
+  syncFormFromDom();
   const person = state.participants.find(p => p.id === pid);
   if (!person) return;
 
@@ -392,16 +468,23 @@ async function handleDeleteParticipant(pid) {
 
   if (!confirm(msg)) return;
 
-  showLoading('참여자 삭제 중...');
-  try {
-    const res = await callApi('deleteParticipant', { roomId: state.roomId, participantId: pid });
-    applyRoomData(res);
-    showToast(`${person.name} 님이 삭제되었습니다.`);
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    hideLoading();
-  }
+  state.participants = state.participants.filter(p => p.id !== pid);
+  state.expenses.forEach(ex => {
+    ex.payments = ex.payments.filter(p => p.participantId !== pid);
+    ex.splitTargets = ex.splitTargets.filter(id => id !== pid);
+  });
+  state.form.splitTargets = state.form.splitTargets.filter(id => id !== pid);
+  state.form.payments.forEach(p => {
+    if (p.participantId === pid) {
+      p.participantId = state.participants[0] ? state.participants[0].id : '';
+    }
+  });
+
+  render();
+
+  enqueueSync(async () => {
+    await callApi('deleteParticipant', { roomId: state.roomId, participantId: resolveId(pid) });
+  });
 }
 
 function resetExpenseForm() {
@@ -465,7 +548,8 @@ function startEditExpense(expId) {
   document.getElementById('expenseFormCard')?.scrollIntoView({ behavior: 'smooth' });
 }
 
-async function handleSaveExpense(e) {
+/** 지출 항목 즉시 저장 / 수정 */
+function handleSaveExpense(e) {
   e.preventDefault();
   syncFormFromDom();
 
@@ -484,40 +568,54 @@ async function handleSaveExpense(e) {
     if (!confirm('정산 대상자가 0명입니다. 경고 상태로 저장할까요?')) return;
   }
 
-  showLoading(state.editingExpenseId ? '지출 수정 중...' : '지출 저장 중...');
-  try {
-    const res = await callApi('saveExpense', {
-      roomId: state.roomId,
-      expense: {
-        id: state.editingExpenseId,
-        title,
-        payments,
-        splitTargets: state.form.splitTargets
-      }
-    });
-    state.editingExpenseId = null;
-    applyRoomData(res);
-    showToast('지출 내역이 저장되었습니다.');
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    hideLoading();
+  const isEdit = Boolean(state.editingExpenseId);
+  const targetId = isEdit
+    ? state.editingExpenseId
+    : `tmp_e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const newExp = {
+    id: targetId,
+    title,
+    payments,
+    splitTargets: [...state.form.splitTargets]
+  };
+
+  if (isEdit) {
+    const idx = state.expenses.findIndex(x => x.id === targetId);
+    if (idx !== -1) state.expenses[idx] = newExp;
+  } else {
+    state.expenses.push(newExp);
   }
+
+  resetExpenseForm();
+  render();
+
+  enqueueSync(async () => {
+    const resolvedExpense = {
+      id: isEdit ? resolveId(targetId) : null,
+      title: newExp.title,
+      payments: newExp.payments.map(p => ({ participantId: resolveId(p.participantId), amount: p.amount })),
+      splitTargets: newExp.splitTargets.map(resolveId)
+    };
+    const res = await callApi('saveExpense', { roomId: state.roomId, expense: resolvedExpense });
+    if (!isEdit) {
+      const matched = [...(res.expenses || [])].reverse().find(x => x.title === newExp.title);
+      if (matched) replaceIdInState(targetId, matched.id);
+    }
+  });
 }
 
-async function handleDeleteExpense(expId) {
+/** 지출 항목 즉시 삭제 */
+function handleDeleteExpense(expId) {
   if (!confirm('이 지출 항목을 삭제할까요?')) return;
-  showLoading('지출 삭제 중...');
-  try {
-    const res = await callApi('deleteExpense', { roomId: state.roomId, expenseId: expId });
-    if (state.editingExpenseId === expId) state.editingExpenseId = null;
-    applyRoomData(res);
-    showToast('지출 항목이 삭제되었습니다.');
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    hideLoading();
-  }
+
+  state.expenses = state.expenses.filter(x => x.id !== expId);
+  if (state.editingExpenseId === expId) resetExpenseForm();
+  render();
+
+  enqueueSync(async () => {
+    await callApi('deleteExpense', { roomId: state.roomId, expenseId: resolveId(expId) });
+  });
 }
 
 function applyRoomData(res) {
@@ -529,7 +627,7 @@ function applyRoomData(res) {
 }
 
 // =========================================================================
-// 6. 편의 기능
+// 6. 편의 기능 (카카오톡 복사 / 전체 초기화)
 // =========================================================================
 function copyKakaoSummary() {
   const { totalExpense, balances, transfers } = calculateSettlement(state.participants, state.expenses);
@@ -553,82 +651,12 @@ function copyKakaoSummary() {
   copyToClipboard(lines.join('\n'), '카카오톡용 정산 결과가 복사되었습니다!');
 }
 
-async function handleLoadSample() {
-  if ((state.participants.length > 0 || state.expenses.length > 0) &&
-      !confirm('현재 방의 데이터를 샘플 데이터로 덮어쓸까요?')) return;
-
-  const sample = {
-    participants: [
-      { id: 'p_1', name: '성현' }, { id: 'p_2', name: '재성' },
-      { id: 'p_3', name: '민수' }, { id: 'p_4', name: '지은' }
-    ],
-    expenses: [
-      { id: 'e_1', title: '에어비앤비 숙소 (복수결제)', payments: [{ participantId: 'p_1', amount: 200000 }, { participantId: 'p_4', amount: 120000 }], splitTargets: ['p_1', 'p_2', 'p_3', 'p_4'] },
-      { id: 'e_2', title: '저녁 흑돼지 (1원 분배 테스트)', payments: [{ participantId: 'p_1', amount: 100000 }], splitTargets: ['p_1', 'p_2', 'p_3'] },
-      { id: 'e_3', title: '카페 & 디저트', payments: [{ participantId: 'p_3', amount: 34500 }], splitTargets: ['p_1', 'p_2', 'p_3', 'p_4'] }
-    ]
-  };
-
-  showLoading('샘플 데이터 저장 중...');
-  try {
-    const res = await callApi('replaceRoomData', { roomId: state.roomId, payload: sample });
-    applyRoomData(res);
-    showToast('샘플 데이터가 적용되었습니다.');
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    hideLoading();
-  }
-}
-
-async function handleResetRoom() {
+function handleResetRoom() {
   if (!confirm('이 방의 모든 참여자와 지출 내역을 초기화할까요?')) return;
-  showLoading('초기화 중...');
-  try {
-    const res = await callApi('replaceRoomData', { roomId: state.roomId, payload: { participants: [], expenses: [] } });
-    applyRoomData(res);
-    showToast('방 데이터가 초기화되었습니다.');
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    hideLoading();
-  }
-}
-
-function handleExportJson() {
-  const data = { title: state.title, participants: state.participants, expenses: state.expenses };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `settlement_${state.roomId}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function handleImportJson(event) {
-  const file = event.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async (e) => {
-    try {
-      const parsed = JSON.parse(e.target.result);
-      if (!Array.isArray(parsed.participants) || !Array.isArray(parsed.expenses)) {
-        throw new Error('올바른 정산 JSON 형식이 아닙니다.');
-      }
-      if (!confirm('불러온 JSON 데이터로 현재 방을 덮어쓸까요?')) return;
-      showLoading('JSON 데이터 반영 중...');
-      const res = await callApi('replaceRoomData', { roomId: state.roomId, payload: parsed });
-      applyRoomData(res);
-      showToast('JSON 데이터를 불러왔습니다.');
-    } catch (err) {
-      alert('JSON 불러오기 오류: ' + err.message);
-    } finally {
-      hideLoading();
-      event.target.value = '';
-    }
-  };
-  reader.readAsText(file);
+  applyRoomData({ participants: [], expenses: [] });
+  enqueueSync(async () => {
+    await callApi('replaceRoomData', { roomId: state.roomId, payload: { participants: [], expenses: [] } });
+  });
 }
 
 // =========================================================================
@@ -681,11 +709,12 @@ function render() {
     <header class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 mb-5">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-xl font-bold text-slate-900">${escapeHtml(state.title)}</h1>
             <span class="px-2 py-0.5 text-xs font-mono bg-slate-100 text-slate-600 rounded-md">방 코드: ${escapeHtml(state.roomId)}</span>
+            <span id="syncBadge"></span>
           </div>
-          <p class="text-xs text-slate-500 mt-1">구글 시트 자동 저장 · 친구가 입력했다면 <b>새로고침</b>을 눌러 반영하세요.</p>
+          <p class="text-xs text-slate-500 mt-1">입력 즉시 화면에 반영되고 백그라운드에서 구글 시트에 저장됩니다.</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <button onclick="copyToClipboard(getShareUrl(), '공유 링크가 복사되었습니다! 카톡방에 붙여넣으세요.')"
@@ -700,21 +729,15 @@ function render() {
             class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold rounded-lg">
             🧪 정산 엔진 검증
           </button>
+          <button onclick="handleResetRoom()"
+            class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-semibold rounded-lg">
+            초기화
+          </button>
           <button onclick="leaveRoom()"
             class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-xs font-medium rounded-lg">
             방 나가기
           </button>
         </div>
-      </div>
-
-      <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
-        <button onclick="handleLoadSample()" class="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md">샘플 불러오기</button>
-        <button onclick="handleExportJson()" class="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md">JSON 내보내기</button>
-        <label class="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md cursor-pointer">
-          JSON 불러오기
-          <input type="file" accept=".json" onchange="handleImportJson(event)" class="hidden" />
-        </label>
-        <button onclick="handleResetRoom()" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-md ml-auto">전체 초기화</button>
       </div>
     </header>
 
@@ -728,9 +751,10 @@ function render() {
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <div class="lg:col-span-5 space-y-5">
         <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-          <h2 class="text-sm font-bold text-slate-800 mb-3">1. 참여자 관리 (${state.participants.length}명)</h2>
+          <h2 class="text-sm font-bold text-slate-800 mb-1">1. 참여자 관리 (${state.participants.length}명)</h2>
+          <p class="text-[11px] text-slate-400 mb-2.5">쉼표(,)로 구분하면 여러 명을 한 번에 추가할 수 있습니다.</p>
           <form onsubmit="handleAddParticipant(event)" class="flex gap-2 mb-3">
-            <input id="participantNameInput" type="text" placeholder="이름 입력 (예: 성현)"
+            <input id="participantNameInput" type="text" placeholder="예: 성현, 재성, 민수"
               class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             <button type="submit" class="px-4 py-2 bg-slate-900 hover:bg-slate-700 text-white text-sm font-medium rounded-lg">추가</button>
           </form>
@@ -913,6 +937,8 @@ function render() {
       </div>
     </div>
   `;
+
+  updateSyncBadge();
 }
 
 if (state.roomId) {
