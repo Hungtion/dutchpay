@@ -697,9 +697,11 @@ function handleResetRoom() {
 // =========================================================================
 // 7. 화면 렌더링
 // =========================================================================
-function render() {document.title = state.roomId && state.title
-    ? `${state.title} - 오늘부터 정산왕`
-    : '오늘부터 정산왕';
+function render() {
+  
+  document.title = state.roomId && state.title
+  ? `${state.title} - 오늘부터 정산왕`
+  : '오늘부터 정산왕';
 
   const root = document.getElementById('app');
 
