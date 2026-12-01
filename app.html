@@ -706,43 +706,38 @@ function render() {
 
   const root = document.getElementById('app');
 
-  if (!state.roomId) {
+if (!state.roomId) {
     root.innerHTML = `
-      <div class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 fade-in">
-<div class="text-center mb-6 py-2">
-          <div class="text-2xl font-extrabold text-[#3182f6] tracking-wide mb-2">NANU</div>
-          <h1 class="text-xl font-bold text-slate-900 leading-snug mb-3">
-            우리 얼마씩 내면 돼?<br />
-            <span class="text-[#3182f6]">NANU가 계산해 줄게!</span>
-          </h1>
-          <p class="text-sm text-slate-500 leading-relaxed break-keep">
-            링크 하나로 친구들과 지출을 모으고, 1원까지 정확하게 가장 적게 송금하도록 정산하세요.
-          </p>
-        </div>
+      <div class="max-w-lg mx-auto mt-6 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden fade-in">
+        <!-- 상단 배너 이미지 -->
+        <img src="/banner.jpg" alt="NANU - Split the cost, share the joy." class="w-full h-auto block" />
 
-        <form onsubmit="handleCreateRoom(event)" class="space-y-3">
-          <label class="block text-xs font-semibold text-slate-600">새 정산방 만들기</label>
-          <input id="newRoomTitle" type="text" placeholder="예: 12월 제주도 여행, 연말 송년회"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          <button type="submit"
-            class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-sm transition">
-            새 정산방 생성하기
-          </button>
-        </form>
-
-        <div class="my-6 flex items-center gap-3 text-xs text-slate-400">
-          <div class="flex-1 h-px bg-slate-200"></div><span>또는</span><div class="flex-1 h-px bg-slate-200"></div>
-        </div>
-
-        <form onsubmit="handleJoinRoom(event)" class="space-y-2.5">
-          <label class="block text-xs font-semibold text-slate-600">기존 방 코드 / 링크로 입장</label>
-          <div class="flex gap-2">
-            <input id="joinRoomInput" type="text" placeholder="방 코드 또는 공유 링크 붙여넣기"
-              class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400" />
+        <!-- 하단 방 생성 / 입장 영역 -->
+        <div class="p-6">
+          <form onsubmit="handleCreateRoom(event)" class="space-y-3">
+            <label class="block text-xs font-semibold text-slate-600">새 정산방 만들기</label>
+            <input id="newRoomTitle" type="text" placeholder="예: 12월 제주도 여행, 연말 송년회"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#3182f6]" />
             <button type="submit"
-              class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl text-sm">입장</button>
+              class="w-full py-2.5 bg-[#3182f6] hover:bg-[#1b64da] text-white font-semibold rounded-xl text-sm transition">
+              새 정산방 생성하기
+            </button>
+          </form>
+
+          <div class="my-6 flex items-center gap-3 text-xs text-slate-400">
+            <div class="flex-1 h-px bg-slate-200"></div><span>또는</span><div class="flex-1 h-px bg-slate-200"></div>
           </div>
-        </form>
+
+          <form onsubmit="handleJoinRoom(event)" class="space-y-2.5">
+            <label class="block text-xs font-semibold text-slate-600">기존 방 코드 / 링크로 입장</label>
+            <div class="flex gap-2">
+              <input id="joinRoomInput" type="text" placeholder="방 코드 또는 공유 링크 붙여넣기"
+                class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400" />
+              <button type="submit"
+                class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl text-sm">입장</button>
+            </div>
+          </form>
+        </div>
       </div>
     `;
     return;
