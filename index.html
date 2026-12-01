@@ -3,9 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>모임 정산기 (더치페이)</title>
-  <meta property="og:title" content="모임 정산기 (더치페이)" />
+  <title>오늘부터 정산왕</title>
+  <meta property="og:title" content="오늘부터 정산왕" />
   <meta property="og:description" content="링크를 공유해 친구들과 함께 지출을 입력하고 1원 오차 없이 최소 송금으로 정산하세요." />
+  <!-- 브라우저 탭 파비콘 (돈·술·밥 SVG) -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Ccircle cx='32' cy='21' r='11' fill='%23fbbf24' stroke='%23ffffff' stroke-width='2'/%3E%3Ctext x='32' y='26' text-anchor='middle' font-size='13' font-weight='bold' fill='%2392400e'%3E%E2%82%A9%3C/text%3E%3Crect x='13' y='36' width='13' height='15' rx='3' fill='%23fde047' stroke='%23ffffff' stroke-width='2'/%3E%3Cpath d='M26 39h3a3 3 0 0 1 0 6h-3' fill='none' stroke='%23ffffff' stroke-width='2'/%3E%3Cpath d='M13 36c0-2.5 2-4 4-3.5 1-1.5 4-1.5 5 0 2-.5 4 1 4 3.5z' fill='%23ffffff'/%3E%3Cpath d='M35 42h17a8.5 8.5 0 0 1-17 0z' fill='%23ffffff'/%3E%3Cpath d='M38 42c1-4 10-4 11 0z' fill='%23e2e8f0'/%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; }
@@ -13,7 +15,7 @@
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen">
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
 
   <!-- 초기 입장/새로고침용 로딩 오버레이 -->
   <div id="loadingOverlay" class="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px] z-50 hidden items-center justify-center">
@@ -27,7 +29,15 @@
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden bg-slate-800 text-white text-sm px-4 py-2.5 rounded-full shadow-lg"></div>
 
   <!-- 메인 컨테이너 -->
-  <div id="app" class="max-w-5xl mx-auto px-4 py-6"></div>
+  <main id="app" class="max-w-5xl w-full mx-auto px-4 py-6 flex-1"></main>
+
+  <!-- 하단 안내 문구 (Footer) -->
+  <footer class="max-w-5xl w-full mx-auto px-4 py-6 mt-4 border-t border-slate-200/70 text-center">
+    <p class="text-[11px] leading-relaxed text-slate-400">
+      입력하신 모임명, 참여자 이름, 지출 내역은 정산 기능 제공을 위해 서버에 저장되며, 공유 링크를 아는 누구나 조회·수정할 수 있습니다.<br class="hidden sm:inline" />
+      별명 사용을 권장하며 계좌번호 등 민감한 개인정보는 입력하지 마세요.
+    </p>
+  </footer>
 
   <!-- 단위 테스트 결과 모달 -->
   <div id="testModal" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-4">
@@ -65,6 +75,31 @@ const state = {
     splitTargets: []
   }
 };
+
+// 돈·술·밥 커스텀 SVG 아이콘
+const BRAND_ICON_SVG = `
+  <svg viewBox="0 0 80 80" class="w-16 h-16 mx-auto drop-shadow-sm" xmlns="http://www.w3.org/2000/svg" aria-label="돈 술 밥 아이콘">
+    <defs>
+      <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#6366f1"/>
+        <stop offset="100%" stop-color="#4338ca"/>
+      </linearGradient>
+    </defs>
+    <rect width="80" height="80" rx="22" fill="url(#bgGrad)"/>
+    <!-- 돈 (상단 동전) -->
+    <circle cx="40" cy="24" r="12" fill="#fbbf24" stroke="#ffffff" stroke-width="2.5"/>
+    <text x="40" y="29" text-anchor="middle" font-size="14" font-weight="800" fill="#92400e">₩</text>
+    <!-- 술 (좌하단 맥주잔) -->
+    <rect x="16" y="43" width="15" height="19" rx="3.5" fill="#fde047" stroke="#ffffff" stroke-width="2.2"/>
+    <path d="M31 47h4a3.5 3.5 0 0 1 0 7h-4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M15 43c0-3 2.5-4.5 5-4 1.2-2 4.8-2 6 0 2.5-.5 5 1 5 4z" fill="#ffffff"/>
+    <!-- 밥 (우하단 밥그릇 & 젓가락) -->
+    <path d="M44 51h22a11 11 0 0 1-22 0z" fill="#ffffff"/>
+    <path d="M47 51c1.5-5.5 14.5-5.5 16 0z" fill="#f1f5f9"/>
+    <line x1="56" y1="45" x2="66" y2="37" stroke="#e0e7ff" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="59" y1="47" x2="68" y2="41" stroke="#e0e7ff" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>
+`;
 
 // 백그라운드 순차 동기화 큐 (Optimistic UI용)
 let syncQueue = Promise.resolve();
@@ -667,11 +702,11 @@ function render() {
 
   if (!state.roomId) {
     root.innerHTML = `
-      <div class="max-w-md mx-auto mt-10 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 fade-in">
+      <div class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 fade-in">
         <div class="text-center mb-6">
-          <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 text-2xl mb-3">🧾</div>
-          <h1 class="text-2xl font-bold text-slate-900">모임 정산기</h1>
-          <p class="text-sm text-slate-500 mt-1">링크를 공유해 친구들과 함께 지출을 입력하고<br/>1원 오차 없이 최소 송금으로 정산하세요.</p>
+          <div class="mb-3">${BRAND_ICON_SVG}</div>
+          <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">오늘부터 정산왕</h1>
+          <p class="text-sm text-slate-500 mt-1.5">먹고 마시고 놀았던 모임 지출,<br/>1원 오차 없이 최소 송금으로 끝내세요.</p>
         </div>
 
         <form onsubmit="handleCreateRoom(event)" class="space-y-3">
