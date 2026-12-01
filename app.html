@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>오늘부터 정산왕</title>
-  <meta property="og:title" content="오늘부터 정산왕" />
+  <title>정산왕</title>
+  <meta property="og:title" content="정산왕" />
   <meta property="og:description" content="링크를 공유해 친구들과 함께 지출을 입력하고 1원 오차 없이 최소 송금으로 정산하세요." />
   <meta property="og:image" content="https://dutchpay.vercel.app/thumbnail.png" />
   <!-- 브라우저 탭 파비콘 (돈·술·밥 SVG) -->
@@ -701,8 +701,8 @@ function handleResetRoom() {
 function render() {
   
   document.title = state.roomId && state.title
-  ? `${state.title} - 오늘부터 정산왕`
-  : '오늘부터 정산왕';
+  ? `${state.title} - 정산왕`
+  : '정산왕';
 
   const root = document.getElementById('app');
 
@@ -711,7 +711,7 @@ function render() {
       <div class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 fade-in">
         <div class="text-center mb-6">
           <div class="mb-3">${BRAND_ICON_SVG}</div>
-          <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">오늘부터 정산왕</h1>
+          <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">정산왕</h1>
           <p class="text-sm text-slate-500 mt-1.5">먹고 마시고 놀았던 모임 지출,<br/>1원 오차 없이 최소 송금으로 끝내세요.</p>
         </div>
 
