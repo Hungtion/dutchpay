@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
   <title>NANU</title>
   <meta property="og:title" content="NANU" />
-  <meta property="og:description" content="링크를 공유해 친구들과 함께 지출을 입력하고 1원 오차 없이 최소 송금으로 정산하세요." />
-  <meta property="og:image" content="https://dutchpay.vercel.app/thumbnail.png" />
+    <meta property="og:description" content="우리 얼마씩 내면 돼? NANU가 계산해 줄게! 링크 하나로 지출을 모으고 최소 송금으로 깔끔하게 정산해요." />
+  <meta property="og:image" content="https://nanupay.vercel.app/thumbnail.jpg?v=2" />
   <!-- 브라우저 탭 파비콘 (돈·술·밥 SVG) -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Ccircle cx='32' cy='21' r='11' fill='%23fbbf24' stroke='%23ffffff' stroke-width='2'/%3E%3Ctext x='32' y='26' text-anchor='middle' font-size='13' font-weight='bold' fill='%2392400e'%3E%E2%82%A9%3C/text%3E%3Crect x='13' y='36' width='13' height='15' rx='3' fill='%23fde047' stroke='%23ffffff' stroke-width='2'/%3E%3Cpath d='M26 39h3a3 3 0 0 1 0 6h-3' fill='none' stroke='%23ffffff' stroke-width='2'/%3E%3Cpath d='M13 36c0-2.5 2-4 4-3.5 1-1.5 4-1.5 5 0 2-.5 4 1 4 3.5z' fill='%23ffffff'/%3E%3Cpath d='M35 42h17a8.5 8.5 0 0 1-17 0z' fill='%23ffffff'/%3E%3Cpath d='M38 42c1-4 10-4 11 0z' fill='%23e2e8f0'/%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
@@ -709,10 +709,15 @@ function render() {
   if (!state.roomId) {
     root.innerHTML = `
       <div class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 fade-in">
-        <div class="text-center mb-6">
-          <div class="mb-3">${BRAND_ICON_SVG}</div>
-          <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">NANU</h1>
-          <p class="text-sm text-slate-500 mt-1.5">먹고 마시고 놀았던 모임 지출,<br/>1원 오차 없이 최소 송금으로 끝내세요.</p>
+<div class="text-center mb-6 py-2">
+          <div class="text-2xl font-extrabold text-[#3182f6] tracking-wide mb-2">NANU</div>
+          <h1 class="text-xl font-bold text-slate-900 leading-snug mb-3">
+            우리 얼마씩 내면 돼?<br />
+            <span class="text-[#3182f6]">NANU가 계산해 줄게!</span>
+          </h1>
+          <p class="text-sm text-slate-500 leading-relaxed break-keep">
+            링크 하나로 친구들과 지출을 모으고, 1원까지 정확하게 가장 적게 송금하도록 정산하세요.
+          </p>
         </div>
 
         <form onsubmit="handleCreateRoom(event)" class="space-y-3">
