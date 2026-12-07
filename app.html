@@ -3,13 +3,60 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>NANU</title>
-  <meta property="og:title" content="NANU" />
-    <meta property="og:description" content="우리 얼마씩 내면 돼? NANU가 계산해 줄게! 링크 하나로 지출을 모으고 최소 송금으로 깔끔하게 정산해요." />
+  <title>NANU - 로그인 없는 모임 정산·여행 경비 더치페이 계산기</title>
+  <meta name="description" content="회원가입·설치 없이 링크 하나로 함께 입력하는 모임 정산 서비스. 여행 경비·회식비 복수 결제, 일부 참여 1/N, 1원 오차 없는 최소 송금 가이드를 무료로 이용하세요." />
+  <meta name="keywords" content="더치페이 계산기, 여행 경비 정산, 모임 정산, 회식비 정산, N분의 1 계산기, NANU" />
+  <link rel="canonical" href="https://nanupay.vercel.app/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="NANU" />
+  <meta property="og:url" content="https://nanupay.vercel.app/" />
+  <meta property="og:title" content="NANU - 로그인 없는 모임 정산·더치페이 계산기" />
+  <meta property="og:description" content="우리 얼마씩 내면 돼? NANU가 계산해 줄게! 링크 하나로 지출을 모으고 1원 오차 없이 최소 송금으로 깔끔하게 정산해요." />
   <meta property="og:image" content="https://nanupay.vercel.app/banner.png?v=2" />
-<!-- 브라우저 탭 파비콘 & 모바일 홈 화면 아이콘 -->
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="NANU - 로그인 없는 모임 정산·더치페이 계산기" />
+  <meta name="twitter:description" content="우리 얼마씩 내면 돼? NANU가 계산해 줄게! 링크 하나로 지출을 모으고 1원 오차 없이 최소 송금으로 깔끔하게 정산해요." />
+  <meta name="twitter:image" content="https://nanupay.vercel.app/banner.png?v=2" />
+
+  <!-- 브라우저 탭 파비콘 & 모바일 홈 화면 아이콘 -->
   <link rel="icon" type="image/png" href="/favicon.png?v=2" />
   <link rel="apple-touch-icon" href="/favicon.png?v=2" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "NANU",
+    "url": "https://nanupay.vercel.app/",
+    "applicationCategory": "FinanceApplication",
+    "operatingSystem": "Web",
+    "inLanguage": "ko",
+    "description": "회원가입·설치 없이 링크 하나로 함께 입력하는 모임 정산 및 여행 경비 더치페이 계산기",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "KRW"
+    }
+  }
+  </script>
+
+  <!-- Vercel Web Analytics (정산방 코드 익명 처리) -->
+  <script>
+    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    window.va('beforeSend', function (event) {
+      try {
+        const u = new URL(event.url);
+        if (u.searchParams.has('room')) {
+          u.searchParams.set('room', 'redacted');
+          return Object.assign({}, event, { url: u.toString() });
+        }
+      } catch (_) {}
+      return event;
+    });
+  </script>
+  <script defer src="/_vercel/insights/script.js"></script>
   
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
@@ -32,7 +79,19 @@
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden bg-slate-800 text-white text-sm px-4 py-2.5 rounded-full shadow-lg"></div>
 
   <!-- 메인 컨테이너 -->
-  <main id="app" class="max-w-5xl w-full mx-auto px-4 py-6 flex-1"></main>
+  <main id="app" class="max-w-5xl w-full mx-auto px-4 py-6 flex-1">
+    <section class="max-w-lg mx-auto mt-6 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-3">
+      <h1 class="text-xl font-bold text-slate-900">NANU — 로그인 없는 모임 정산·여행 경비 더치페이 계산기</h1>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        회원가입이나 앱 설치 없이 링크 하나로 친구들과 지출을 함께 입력하고, 복수 결제·일부 참여 1/N·1원 단위 오차 없는 최소 송금 가이드까지 한 번에 정리하세요.
+      </p>
+      <ul class="text-xs text-slate-500 list-disc pl-5 space-y-1">
+        <li>여행 경비, 회식비, 동호회 모임 비용을 링크 하나로 공동 입력</li>
+        <li>여러 명이 나눠 결제한 항목과 일부 인원만 참여한 지출도 정확히 계산</li>
+        <li>계좌번호는 서버로 전송하지 않고 카카오톡 공유 시에만 안전하게 사용</li>
+      </ul>
+    </section>
+  </main>
 
   <!-- 하단 안내 문구 (Footer) -->
   <footer class="max-w-5xl w-full mx-auto px-4 py-6 mt-4 border-t border-slate-200/70 text-center">
@@ -112,9 +171,11 @@ const API_URL = '/api/room';
 
 const urlParams = new URLSearchParams(window.location.search);
 const INITIAL_ROOM_ID = (urlParams.get('room') || '').trim();
+const INITIAL_IS_DEMO = urlParams.get('demo') === '1';
 
 const state = {
   roomId: INITIAL_ROOM_ID,
+  isDemo: false,
   title: '',
   participants: [],
   expenses: [],
@@ -128,6 +189,40 @@ const state = {
     splitTargets: []
   }
 };
+
+function trackPageView(viewName) {
+  const pathMap = { home: '/', room: '/room', demo: '/demo' };
+  const safePath = pathMap[viewName] || '/';
+  try {
+    if (typeof window.gtag === 'function') {
+      window.gtag('event', 'page_view', {
+        page_path: safePath,
+        page_location: `${window.location.origin}${safePath}`,
+        page_title: viewName === 'room' ? 'NANU Room' : document.title
+      });
+    }
+  } catch (_) {}
+}
+
+function trackEvent(eventName, params = {}) {
+  const safeParams = {};
+  Object.keys(params || {}).forEach(k => {
+    const v = params[k];
+    if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
+      safeParams[k] = v;
+    }
+  });
+  try {
+    if (typeof window.gtag === 'function') {
+      window.gtag('event', eventName, safeParams);
+    }
+  } catch (_) {}
+  try {
+    if (typeof window.va === 'function') {
+      window.va('event', { name: eventName, data: safeParams });
+    }
+  } catch (_) {}
+}
 
 // 돈·술·밥 커스텀 SVG 아이콘
 const BRAND_ICON_SVG = `
@@ -203,6 +298,11 @@ function replaceIdInState(oldId, newId) {
 function updateSyncBadge() {
   const badge = document.getElementById('syncBadge');
   if (!badge) return;
+  if (state.isDemo) {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200';
+    badge.innerHTML = '👀 체험 모드 (저장 안 됨)';
+    return;
+  }
   if (pendingSyncCount > 0) {
     badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200';
     badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> 저장 중 (${pendingSyncCount})`;
@@ -213,6 +313,7 @@ function updateSyncBadge() {
 }
 
 function enqueueSync(taskFn) {
+  if (state.isDemo) return;
   pendingSyncCount++;
   updateSyncBadge();
 
@@ -453,15 +554,170 @@ async function callApi(action, payload = {}) {
   return json.data;
 }
 
-function updateBrowserUrl(roomId) {
+function updateBrowserUrl(roomId, isDemo = false) {
   const url = new URL(window.location.href);
-  if (roomId) url.searchParams.set('room', roomId);
-  else url.searchParams.delete('room');
+  if (isDemo) {
+    url.searchParams.delete('room');
+    url.searchParams.set('demo', '1');
+  } else if (roomId) {
+    url.searchParams.delete('demo');
+    url.searchParams.set('room', roomId);
+  } else {
+    url.searchParams.delete('room');
+    url.searchParams.delete('demo');
+  }
   window.history.replaceState({}, '', url.toString());
 }
 
 function getShareUrl() {
+  if (state.isDemo) {
+    return `${window.location.origin}${window.location.pathname}?demo=1`;
+  }
   return `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(state.roomId)}`;
+}
+
+const RECENT_ROOMS_KEY = 'nanu_recent_rooms_v1';
+const MAX_RECENT_ROOMS = 5;
+
+function loadRecentRooms() {
+  try {
+    const raw = window.localStorage.getItem(RECENT_ROOMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(item => item && typeof item.roomId === 'string' && item.roomId.trim())
+      .map(item => ({
+        roomId: item.roomId.trim(),
+        title: String(item.title || '모임 정산').trim() || '모임 정산',
+        visitedAt: Number(item.visitedAt) || Date.now()
+      }))
+      .slice(0, MAX_RECENT_ROOMS);
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveRecentRooms(list) {
+  try {
+    const seen = new Set();
+    const clean = [];
+    (list || []).forEach(item => {
+      const roomId = String(item && item.roomId || '').trim();
+      if (roomId && !seen.has(roomId)) {
+        seen.add(roomId);
+        clean.push({
+          roomId,
+          title: String(item.title || '모임 정산').trim() || '모임 정산',
+          visitedAt: Number(item.visitedAt) || Date.now()
+        });
+      }
+    });
+    const trimmed = clean.slice(0, MAX_RECENT_ROOMS);
+    if (trimmed.length === 0) {
+      window.localStorage.removeItem(RECENT_ROOMS_KEY);
+    } else {
+      window.localStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(trimmed));
+    }
+  } catch (_) {}
+}
+
+function rememberRecentRoom(roomId, title) {
+  const id = String(roomId || '').trim();
+  if (!id || state.isDemo) return;
+  const existing = loadRecentRooms().filter(r => r.roomId !== id);
+  saveRecentRooms([{ roomId: id, title: title || '모임 정산', visitedAt: Date.now() }, ...existing]);
+}
+
+function openRecentRoom(idx) {
+  const list = loadRecentRooms();
+  const item = list[idx];
+  if (!item) return;
+  loadRoom(item.roomId, 'recent');
+}
+
+function deleteRecentRoom(idx) {
+  const list = loadRecentRooms();
+  if (idx < 0 || idx >= list.length) return;
+  list.splice(idx, 1);
+  saveRecentRooms(list);
+  render();
+}
+
+function clearAllRecentRooms() {
+  saveRecentRooms([]);
+  render();
+  showToast('최근 방문한 정산방 기록을 삭제했습니다.');
+}
+
+function createDemoSnapshot() {
+  return {
+    title: '제주도 2박 3일 여행 (체험용)',
+    participants: [
+      { id: 'demo_p1', name: '민지' },
+      { id: 'demo_p2', name: '현우' },
+      { id: 'demo_p3', name: '서연' },
+      { id: 'demo_p4', name: '도윤' }
+    ],
+    expenses: [
+      {
+        id: 'demo_e1',
+        title: '렌터카 & 주유',
+        payments: [{ participantId: 'demo_p1', amount: 180000 }],
+        splitTargets: ['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4']
+      },
+      {
+        id: 'demo_e2',
+        title: '숙소 2박 (복수 결제)',
+        payments: [
+          { participantId: 'demo_p1', amount: 240000 },
+          { participantId: 'demo_p2', amount: 120000 }
+        ],
+        splitTargets: ['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4']
+      },
+      {
+        id: 'demo_e3',
+        title: '흑돼지 저녁 + 술 (일부 참여)',
+        payments: [{ participantId: 'demo_p3', amount: 156000 }],
+        splitTargets: ['demo_p1', 'demo_p2', 'demo_p3']
+      },
+      {
+        id: 'demo_e4',
+        title: '카페 & 간식',
+        payments: [{ participantId: 'demo_p4', amount: 32000 }],
+        splitTargets: ['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4']
+      }
+    ]
+  };
+}
+
+function enterDemoRoom(isReset = false) {
+  const snap = createDemoSnapshot();
+  state.isDemo = true;
+  state.roomId = '';
+  state.title = snap.title;
+  state.participants = snap.participants;
+  state.expenses = snap.expenses;
+  state.syncedAt = new Date().toISOString();
+  state.pinnedPayerId = snap.participants[0].id;
+  updateBrowserUrl('', true);
+  resetExpenseForm();
+  render();
+  if (!isReset) {
+    trackPageView('demo');
+    trackEvent('demo_opened');
+    showToast('예시 정산방입니다. 자유롭게 수정해 보세요!');
+  } else {
+    showToast('예시 데이터를 처음 상태로 되돌렸습니다.');
+  }
+}
+
+function handleCopyShareLink() {
+  const msg = state.isDemo
+    ? '체험용 링크가 복사되었습니다!'
+    : '공유 링크가 복사되었습니다! 카톡방에 붙여넣으세요.';
+  copyToClipboard(getShareUrl(), msg);
+  trackEvent('share_link_copied', { is_demo: state.isDemo });
 }
 
 // =========================================================================
@@ -473,15 +729,19 @@ async function handleCreateRoom(e) {
   showLoading('새 정산방을 만드는 중...');
   try {
     const res = await callApi('createRoom', { title });
+    state.isDemo = false;
     state.roomId = res.roomId;
     state.title = res.title;
     state.participants = [];
     state.expenses = [];
     state.pinnedPayerId = '';
     state.syncedAt = new Date().toISOString();
-    updateBrowserUrl(state.roomId);
+    rememberRecentRoom(state.roomId, state.title);
+    updateBrowserUrl(state.roomId, false);
     resetExpenseForm();
     render();
+    trackPageView('room');
+    trackEvent('room_created');
     showToast('정산방이 생성되었습니다! 링크를 공유해 보세요.');
   } catch (err) {
     alert('방 생성 실패: ' + err.message);
@@ -496,10 +756,10 @@ async function handleJoinRoom(e) {
   if (!raw) return;
   const match = raw.match(/[?&]room=([^&]+)/);
   const roomId = match ? decodeURIComponent(match[1]) : raw;
-  await loadRoom(roomId);
+  await loadRoom(roomId, 'input');
 }
 
-async function loadRoom(roomId) {
+async function loadRoom(roomId, source = 'url') {
   if (pendingSyncCount > 0) {
     showToast('저장 중인 작업이 끝난 뒤 새로고침합니다...');
     await syncQueue;
@@ -509,24 +769,32 @@ async function loadRoom(roomId) {
     const res = await callApi('getRoomData', { roomId });
     if (!res || !res.exists) {
       alert('존재하지 않는 방 코드입니다: ' + roomId);
+      saveRecentRooms(loadRecentRooms().filter(r => r.roomId !== roomId));
+      state.isDemo = false;
       state.roomId = '';
       state.pinnedPayerId = '';
-      updateBrowserUrl('');
+      updateBrowserUrl('', false);
       render();
       return;
     }
     const isSameRoom = res.roomId === state.roomId;
+    state.isDemo = false;
     state.roomId = res.roomId;
     state.title = res.title;
     state.participants = res.participants || [];
     state.expenses = res.expenses || [];
     state.syncedAt = res.syncedAt;
+    rememberRecentRoom(state.roomId, state.title);
     if (!isSameRoom || !state.participants.some(p => p.id === state.pinnedPayerId)) {
       state.pinnedPayerId = state.participants[0] ? state.participants[0].id : '';
     }
-    updateBrowserUrl(state.roomId);
+    updateBrowserUrl(state.roomId, false);
     if (!state.editingExpenseId) resetExpenseForm();
     render();
+    if (source !== 'refresh') {
+      trackPageView('room');
+      trackEvent('room_joined', { source });
+    }
   } catch (err) {
     alert('불러오기 실패: ' + err.message);
   } finally {
@@ -534,11 +802,21 @@ async function loadRoom(roomId) {
   }
 }
 
-function leaveRoom() {
+function leaveRoom(focusCreate = false) {
+  state.isDemo = false;
   state.roomId = '';
+  state.title = '';
+  state.participants = [];
+  state.expenses = [];
+  state.editingExpenseId = null;
   state.pinnedPayerId = '';
-  updateBrowserUrl('');
+  updateBrowserUrl('', false);
   render();
+  trackPageView('home');
+  if (focusCreate) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    document.getElementById('newRoomTitle')?.focus();
+  }
 }
 
 /** 참여자 즉시 추가 (쉼표로 여러 명 동시 추가 지원) */
@@ -570,6 +848,7 @@ function handleAddParticipant(e) {
 
   render();
   document.getElementById('participantNameInput')?.focus();
+  trackEvent('participant_added', { count: addedItems.length, is_demo: state.isDemo });
 
   enqueueSync(async () => {
     const res = await callApi('addParticipants', {
@@ -777,6 +1056,7 @@ function handleSaveExpense(e) {
 
   resetExpenseForm();
   render();
+  trackEvent('expense_saved', { is_edit: isEdit, payer_count: payments.length, is_demo: state.isDemo });
 
   enqueueSync(async () => {
     const resolvedPayments = newExp.payments.map(p => ({
@@ -1052,6 +1332,7 @@ function confirmKakaoCopy() {
   }
   const text = buildKakaoSummaryText(entries);
   copyToClipboard(text, '카카오톡용 정산 결과가 복사되었습니다!');
+  trackEvent('kakao_summary_copied', { has_accounts: entries.length > 0, is_demo: state.isDemo });
   closeKakaoCopyModal();
 }
 
@@ -1063,14 +1344,14 @@ function copyKakaoSummary() {
 // 7. 화면 렌더링
 // =========================================================================
 function render() {
-  
-  document.title = state.roomId && state.title
-  ? `${state.title} - NANU`
-  : 'NANU';
+  document.title = (state.roomId || state.isDemo) && state.title
+    ? `${state.title} - NANU`
+    : 'NANU - 로그인 없는 모임 정산·여행 경비 더치페이 계산기';
 
   const root = document.getElementById('app');
 
-if (!state.roomId) {
+  if (!state.roomId && !state.isDemo) {
+    const recentRooms = loadRecentRooms();
     root.innerHTML = `
       <div class="max-w-lg mx-auto mt-6 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden fade-in">
         <!-- 상단 배너 이미지 -->
@@ -1088,6 +1369,11 @@ if (!state.roomId) {
             </button>
           </form>
 
+          <button type="button" onclick="enterDemoRoom()"
+            class="mt-2.5 w-full py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold rounded-xl text-sm transition">
+            👀 예시 정산방 체험하기 (제주 2박 3일)
+          </button>
+
           <div class="my-6 flex items-center gap-3 text-xs text-slate-400">
             <div class="flex-1 h-px bg-slate-200"></div><span>또는</span><div class="flex-1 h-px bg-slate-200"></div>
           </div>
@@ -1101,8 +1387,74 @@ if (!state.roomId) {
                 class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl text-sm">입장</button>
             </div>
           </form>
+
+          ${recentRooms.length > 0 ? `
+            <div class="mt-6 pt-5 border-t border-slate-100">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold text-slate-600">🕒 최근 방문한 정산방</span>
+                <button type="button" onclick="clearAllRecentRooms()" class="text-[11px] text-rose-500 hover:underline font-medium">전체 삭제</button>
+              </div>
+              <div class="space-y-1.5">
+                ${recentRooms.map((r, idx) => `
+                  <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition">
+                    <button type="button" onclick="openRecentRoom(${idx})" class="flex-1 flex items-center justify-between gap-2 text-left min-w-0">
+                      <span class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(r.title)}</span>
+                      <span class="text-[11px] font-mono text-slate-400 shrink-0">${escapeHtml(r.roomId)}</span>
+                    </button>
+                    <button type="button" onclick="deleteRecentRoom(${idx})" aria-label="최근 방 기록 삭제"
+                      class="text-slate-400 hover:text-rose-600 text-sm font-bold leading-none px-1">&times;</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
         </div>
       </div>
+
+      <section class="max-w-lg mx-auto mt-5 space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">NANU, 이런 점이 편해요</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <div class="font-bold text-slate-800 mb-1">⚡ 로그인·설치 0초</div>
+              <p class="text-slate-500 leading-relaxed">링크 하나로 친구들과 바로 들어와 함께 지출을 기록해요.</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <div class="font-bold text-slate-800 mb-1">👥 복수 결제·일부 참여</div>
+              <p class="text-slate-500 leading-relaxed">숙소를 나눠 내거나 2차만 빠진 인원도 정확히 1/N 계산해요.</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <div class="font-bold text-slate-800 mb-1">💸 최소 송금 가이드</div>
+              <p class="text-slate-500 leading-relaxed">1원 오차 없이 누가 누구에게 얼마를 보낼지 딱 정리해 줘요.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-2.5 text-xs">
+          <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">자주 묻는 질문</h2>
+          <details class="group border-b border-slate-100 pb-2">
+            <summary class="cursor-pointer font-semibold text-slate-700 list-none flex items-center justify-between">
+              <span>계좌번호가 서버에 저장되나요?</span>
+              <span class="text-slate-400 group-open:rotate-180 transition">▾</span>
+            </summary>
+            <p class="mt-1.5 text-slate-500 leading-relaxed">아니요. 계좌번호는 서버로 전송되지 않으며, 체크박스를 켠 경우에만 현재 사용 중인 기기 브라우저에 임시 보관됩니다.</p>
+          </details>
+          <details class="group border-b border-slate-100 pb-2">
+            <summary class="cursor-pointer font-semibold text-slate-700 list-none flex items-center justify-between">
+              <span>친구들도 같이 지출을 입력할 수 있나요?</span>
+              <span class="text-slate-400 group-open:rotate-180 transition">▾</span>
+            </summary>
+            <p class="mt-1.5 text-slate-500 leading-relaxed">네. 공유 링크를 아는 모임원 누구나 참여자와 지출 내역을 함께 추가·수정할 수 있습니다.</p>
+          </details>
+          <details class="group">
+            <summary class="cursor-pointer font-semibold text-slate-700 list-none flex items-center justify-between">
+              <span>무료로 이용할 수 있나요?</span>
+              <span class="text-slate-400 group-open:rotate-180 transition">▾</span>
+            </summary>
+            <p class="mt-1.5 text-slate-500 leading-relaxed">네. 방 생성부터 인원 제한 없는 정산, 카카오톡 공유 텍스트 복사까지 모두 무료로 제공됩니다.</p>
+          </details>
+        </div>
+      </section>
     `;
     return;
   }
@@ -1116,19 +1468,21 @@ if (!state.roomId) {
         <div>
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-xl font-bold text-slate-900">${escapeHtml(state.title)}</h1>
-            <span class="px-2 py-0.5 text-xs font-mono bg-slate-100 text-slate-600 rounded-md">방 코드: ${escapeHtml(state.roomId)}</span>
+            ${state.isDemo ? '' : `<span class="px-2 py-0.5 text-xs font-mono bg-slate-100 text-slate-600 rounded-md">방 코드: ${escapeHtml(state.roomId)}</span>`}
             <span id="syncBadge"></span>
           </div>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button onclick="copyToClipboard(getShareUrl(), '공유 링크가 복사되었습니다! 카톡방에 붙여넣으세요.')"
+          <button onclick="handleCopyShareLink()"
             class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg">
-            🔗 공유 링크 복사
+            ${state.isDemo ? '🔗 체험 링크 복사' : '🔗 공유 링크 복사'}
           </button>
-          <button onclick="loadRoom(state.roomId)"
-            class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">
-            🔄 새로고침
-          </button>
+          ${state.isDemo ? '' : `
+            <button onclick="loadRoom(state.roomId, 'refresh')"
+              class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">
+              🔄 새로고침
+            </button>
+          `}
           <button onclick="leaveRoom()"
             class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-xs font-medium rounded-lg">
             🏠 홈으로
@@ -1136,6 +1490,25 @@ if (!state.roomId) {
         </div>
       </div>
     </header>
+
+    ${state.isDemo ? `
+      <div class="mb-5 p-3.5 sm:p-4 bg-indigo-50 border border-indigo-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="text-xs text-indigo-900 leading-relaxed">
+          <span class="font-bold">✨ 체험용 예시 정산방입니다.</span>
+          참여자·지출을 자유롭게 추가하거나 수정해 보세요. 실제 서버에는 저장되지 않습니다.
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" onclick="enterDemoRoom(true)"
+            class="px-3 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-semibold">
+            🔄 예시 초기화
+          </button>
+          <button type="button" onclick="leaveRoom(true)"
+            class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold">
+            🚀 내 정산방 만들기
+          </button>
+        </div>
+      </div>
+    ` : ''}
 
     ${calc.warnings.length > 0 ? `
       <div class="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1">
@@ -1345,9 +1718,12 @@ if (!state.roomId) {
 }
 
 if (state.roomId) {
-  loadRoom(state.roomId);
+  loadRoom(state.roomId, 'url');
+} else if (INITIAL_IS_DEMO) {
+  enterDemoRoom(false);
 } else {
   render();
+  trackPageView('home');
 }
 </script>
 </body>

@@ -56,8 +56,11 @@ module.exports = async (req, res) => {
   let html = fs.readFileSync(htmlPath, 'utf8');
 
   const roomId = (req.query.room || '').trim();
+  const headInjections = [];
 
   if (roomId) {
+    headInjections.push('<meta name="robots" content="noindex, nofollow" />');
+
     let title = await fetchRoomTitleFromSupabase(roomId);
     if (!title) {
       title = await fetchRoomTitleFromGasFallback(roomId);
@@ -77,8 +80,34 @@ module.exports = async (req, res) => {
         .replace(
           /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
           `<meta property="og:description" content="${ogDesc}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:title" content="${pageTitle}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:description" content="${ogDesc}" />`
         );
     }
+  }
+
+  const gaId = String(process.env.GA_MEASUREMENT_ID || '').trim();
+  if (/^G-[A-Z0-9]+$/i.test(gaId)) {
+    headInjections.push(
+      `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}"></script>`,
+      `<script>`,
+      `  window.dataLayer = window.dataLayer || [];`,
+      `  function gtag(){dataLayer.push(arguments);}`,
+      `  window.gtag = gtag;`,
+      `  gtag('js', new Date());`,
+      `  gtag('config', '${gaId}', { send_page_view: false, anonymize_ip: true });`,
+      `</script>`
+    );
+  }
+
+  if (headInjections.length > 0) {
+    html = html.replace('</head>', `  ${headInjections.join('\n  ')}\n</head>`);
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
