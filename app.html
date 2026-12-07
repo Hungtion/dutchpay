@@ -38,7 +38,7 @@
   <footer class="max-w-5xl w-full mx-auto px-4 py-6 mt-4 border-t border-slate-200/70 text-center">
     <p class="text-[11px] leading-relaxed text-slate-400">
       입력하신 모임명, 참여자 이름, 지출 내역은 정산 기능 제공을 위해 서버에 저장되며, 공유 링크를 아는 누구나 조회·수정할 수 있습니다.<br class="hidden sm:inline" />
-      별명 사용을 권장하며, 복사 시 입력하는 계좌번호는 서버나 브라우저에 저장되지 않습니다.
+      별명 사용을 권장하며, 복사 시 입력하는 계좌번호는 서버로 전송되지 않고 선택 시에만 현재 기기 브라우저에 보관됩니다.
     </p>
   </footer>
 
@@ -56,7 +56,7 @@
     </div>
   </div>
 
-  <!-- 정산 결과 복사 모달 (계좌 일회성 입력 · 저장 없음) -->
+  <!-- 정산 결과 복사 모달 (계좌 일회성 입력 · 선택 시에만 기기 캐시) -->
   <div id="kakaoCopyModal" onclick="if (event.target === this) closeKakaoCopyModal()" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-5 sm:p-6 fade-in max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between mb-3">
@@ -66,10 +66,23 @@
 
       <div id="kakaoCopyAccountsSection" class="mb-4">
         <div class="mb-2.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 leading-relaxed">
-          🔒 입력한 계좌는 서버·브라우저 어디에도 저장되지 않고, 이번 복사 텍스트에만 일회성으로 포함됩니다.
+          🔒 계좌는 서버로 전송되지 않으며, 아래 체크박스를 켠 경우에만 현재 기기 브라우저에 저장됩니다. 공용 PC에서는 저장하지 마세요.
         </div>
         <label class="block text-xs font-semibold text-slate-600 mb-1.5">받을 사람 계좌 입력 <span class="font-normal text-slate-400">(선택 · 비워두면 생략)</span></label>
         <div id="kakaoCopyAccountInputs" class="space-y-2"></div>
+
+        <label class="mt-2.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+          <input id="rememberRecentAccountCheckbox" type="checkbox" class="accent-indigo-600" />
+          <span>이 기기에 최근 사용 계좌 기억하기 (공용 PC 주의)</span>
+        </label>
+
+        <div id="kakaoCopyRecentSection" class="hidden mt-3 pt-2.5 border-t border-slate-100">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[11px] font-semibold text-slate-500">최근 사용 계좌 (이 기기 전용 · 클릭하여 입력)</span>
+            <button type="button" onclick="clearAllRecentAccounts()" class="text-[11px] text-rose-500 hover:underline font-medium">전체 삭제</button>
+          </div>
+          <div id="kakaoCopyRecentChips" class="flex flex-wrap gap-1.5"></div>
+        </div>
       </div>
 
       <div>
@@ -862,6 +875,108 @@ function updateKakaoCopyPreview() {
   preview.value = buildKakaoSummaryText(getKakaoModalAccountEntries());
 }
 
+const RECENT_ACCOUNTS_KEY = 'nanu_recent_accounts_v1';
+const MAX_RECENT_ACCOUNTS = 5;
+let activeCopyAccountInputIdx = 0;
+
+function loadRecentAccounts() {
+  try {
+    const raw = window.localStorage.getItem(RECENT_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(s => String(s || '').trim())
+      .filter(Boolean)
+      .slice(0, MAX_RECENT_ACCOUNTS);
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveRecentAccounts(list) {
+  try {
+    const seen = new Set();
+    const clean = [];
+    (list || []).forEach(item => {
+      const text = String(item || '').trim();
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        clean.push(text);
+      }
+    });
+    const trimmed = clean.slice(0, MAX_RECENT_ACCOUNTS);
+    if (trimmed.length === 0) {
+      window.localStorage.removeItem(RECENT_ACCOUNTS_KEY);
+    } else {
+      window.localStorage.setItem(RECENT_ACCOUNTS_KEY, JSON.stringify(trimmed));
+    }
+  } catch (e) {
+    console.warn('최근 계좌 저장 실패:', e);
+  }
+}
+
+function rememberRecentAccounts(texts) {
+  const existing = loadRecentAccounts();
+  const incoming = (texts || []).map(t => String(t || '').trim()).filter(Boolean);
+  if (incoming.length === 0) return;
+  saveRecentAccounts([...incoming, ...existing]);
+}
+
+function renderRecentAccountChips() {
+  const section = document.getElementById('kakaoCopyRecentSection');
+  const chipsEl = document.getElementById('kakaoCopyRecentChips');
+  if (!section || !chipsEl) return;
+
+  const list = loadRecentAccounts();
+  if (list.length === 0) {
+    section.classList.add('hidden');
+    chipsEl.innerHTML = '';
+    return;
+  }
+
+  section.classList.remove('hidden');
+  chipsEl.innerHTML = list.map((accText, idx) => `
+    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-[11px] text-slate-700">
+      <button type="button" onclick="applyRecentAccount(${idx})" class="hover:text-indigo-600 font-medium text-left">
+        ${escapeHtml(accText)}
+      </button>
+      <button type="button" onclick="deleteRecentAccount(${idx})" aria-label="최근 계좌 삭제"
+        class="text-slate-400 hover:text-rose-600 font-bold leading-none ml-0.5">&times;</button>
+    </span>
+  `).join('');
+}
+
+function applyRecentAccount(idx) {
+  const list = loadRecentAccounts();
+  const text = list[idx];
+  if (!text) return;
+
+  const container = document.getElementById('kakaoCopyAccountInputs');
+  if (!container) return;
+  const inputs = Array.from(container.querySelectorAll('input[data-copy-account-id]'));
+  if (inputs.length === 0) return;
+
+  const target = inputs[activeCopyAccountInputIdx] || inputs.find(inp => !inp.value.trim()) || inputs[0];
+  target.value = text;
+  updateKakaoCopyPreview();
+  target.focus?.();
+}
+
+function deleteRecentAccount(idx) {
+  const list = loadRecentAccounts();
+  if (idx < 0 || idx >= list.length) return;
+  list.splice(idx, 1);
+  saveRecentAccounts(list);
+  renderRecentAccountChips();
+}
+
+function clearAllRecentAccounts() {
+  saveRecentAccounts([]);
+  renderRecentAccountChips();
+  showToast('최근 사용 계좌를 모두 삭제했습니다.');
+}
+
 function openKakaoCopyModal() {
   const { transfers } = calculateSettlement(state.participants, state.expenses);
   const recipients = [];
@@ -874,6 +989,10 @@ function openKakaoCopyModal() {
     }
   });
 
+  activeCopyAccountInputIdx = 0;
+  const rememberCb = document.getElementById('rememberRecentAccountCheckbox');
+  if (rememberCb) rememberCb.checked = false;
+
   const section = document.getElementById('kakaoCopyAccountsSection');
   const inputsEl = document.getElementById('kakaoCopyAccountInputs');
   if (section && inputsEl) {
@@ -882,17 +1001,19 @@ function openKakaoCopyModal() {
       inputsEl.innerHTML = '';
     } else {
       section.classList.remove('hidden');
-      inputsEl.innerHTML = recipients.map(r => `
+      inputsEl.innerHTML = recipients.map((r, idx) => `
         <div class="flex items-center gap-2">
           <span class="w-16 shrink-0 truncate text-xs font-bold text-emerald-700">${escapeHtml(r.name)}</span>
           <input type="text"
             data-copy-account-id="${escapeHtml(r.id)}"
             data-copy-account-name="${escapeHtml(r.name)}"
+            onfocus="activeCopyAccountInputIdx = ${idx}"
             oninput="updateKakaoCopyPreview()"
             placeholder="예: 카카오뱅크 3333-01-1234567 홍길동"
             class="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
       `).join('');
+      renderRecentAccountChips();
     }
   }
 
@@ -910,12 +1031,21 @@ function closeKakaoCopyModal() {
   }
   const inputsEl = document.getElementById('kakaoCopyAccountInputs');
   if (inputsEl) inputsEl.innerHTML = '';
+  const chipsEl = document.getElementById('kakaoCopyRecentChips');
+  if (chipsEl) chipsEl.innerHTML = '';
+  const rememberCb = document.getElementById('rememberRecentAccountCheckbox');
+  if (rememberCb) rememberCb.checked = false;
   const preview = document.getElementById('kakaoCopyPreview');
   if (preview) preview.value = '';
 }
 
 function confirmKakaoCopy() {
-  const text = buildKakaoSummaryText(getKakaoModalAccountEntries());
+  const entries = getKakaoModalAccountEntries();
+  const shouldRemember = Boolean(document.getElementById('rememberRecentAccountCheckbox')?.checked);
+  if (shouldRemember && entries.length > 0) {
+    rememberRecentAccounts(entries.map(e => e.text));
+  }
+  const text = buildKakaoSummaryText(entries);
   copyToClipboard(text, '카카오톡용 정산 결과가 복사되었습니다!');
   closeKakaoCopyModal();
 }
