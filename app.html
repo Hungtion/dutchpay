@@ -447,13 +447,13 @@ function runUnitTests() {
   }
 
   {
-    const ps = [{ id: 'a', name: '성현' }, { id: 'b', name: '재성' }, { id: 'c', name: '민수' }];
+    const ps = [{ id: 'a', name: '철수' }, { id: 'b', name: '영희' }, { id: 'c', name: '영수' }];
     const ex = [{ id: 'e1', title: '대리결제', payments: [{ participantId: 'a', amount: 30000 }], splitTargets: ['b', 'c'] }];
     const r = calculateSettlement(ps, ex);
     const aNet = r.balances.find(x => x.id === 'a').net;
     const bNet = r.balances.find(x => x.id === 'b').net;
     assert('4. 대리 결제 (결제자 제외 정산)', aNet === 30000 && bNet === -15000 && r.netSum === 0,
-      `성현(결제자) 순잔액 +${aNet.toLocaleString()}원, 재성/민수 각 ${bNet.toLocaleString()}원`);
+      `철수(결제자) 순잔액 +${aNet.toLocaleString()}원, 영희/영수 각 ${bNet.toLocaleString()}원`);
   }
 
   {
@@ -1523,7 +1523,7 @@ function render() {
           <h2 class="text-sm font-bold text-slate-800 mb-1">1. 참여자 관리 (${state.participants.length}명)</h2>
           <p class="text-[11px] text-slate-400 mb-2.5">쉼표(,)로 구분하면 여러 명을 한 번에 추가할 수 있습니다.</p>
           <form onsubmit="handleAddParticipant(event)" class="flex gap-2 mb-3">
-            <input id="participantNameInput" type="text" placeholder="예: 성현, 재성, 민수"
+            <input id="participantNameInput" type="text" placeholder="예: 철수, 영희, 영수"
               class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             <button type="submit" class="px-4 py-2 bg-slate-900 hover:bg-slate-700 text-white text-sm font-medium rounded-lg">추가</button>
           </form>
