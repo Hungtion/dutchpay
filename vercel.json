@@ -1,4 +1,5 @@
 {
+  "regions": ["icn1"],
   "functions": {
     "api/index.js": {
       "includeFiles": "app.html"
@@ -6,5 +7,8 @@
   },
   "rewrites": [
     { "source": "/", "destination": "/api/index" }
+  ],
+  "crons": [
+    { "path": "/api/health", "schedule": "0 3 * * *" }
   ]
 }
