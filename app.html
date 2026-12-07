@@ -857,7 +857,7 @@ function buildKakaoSummaryText(accountEntries = []) {
     validAccounts.forEach(a => lines.push(`• ${a.name}: ${a.text.trim()}`));
   }
 
-  lines.push('', `🔗 개인별 내역 확인: ${getShareUrl()}`);
+  lines.push('', '📋 상세 내역', getShareUrl());
   return lines.join('\n');
 }
 
