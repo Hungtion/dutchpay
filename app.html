@@ -38,7 +38,7 @@
   <footer class="max-w-5xl w-full mx-auto px-4 py-6 mt-4 border-t border-slate-200/70 text-center">
     <p class="text-[11px] leading-relaxed text-slate-400">
       입력하신 모임명, 참여자 이름, 지출 내역은 정산 기능 제공을 위해 서버에 저장되며, 공유 링크를 아는 누구나 조회·수정할 수 있습니다.<br class="hidden sm:inline" />
-      별명 사용을 권장하며 계좌번호 등 민감한 개인정보는 입력하지 마세요.
+      별명 사용을 권장하며, 등록한 정산 계좌 정보는 서버로 전송되지 않고 현재 브라우저(localStorage)에만 보관됩니다.
     </p>
   </footer>
 
@@ -53,6 +53,70 @@
       <div class="mt-5 text-right">
         <button onclick="closeTestModal()" class="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium hover:bg-slate-700">닫기</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 계좌 입력 모달 (브라우저 로컬 전용) -->
+  <div id="accountModal" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-900">
+          🏦 <span id="accountModalName">참여자</span> 정산 계좌 설정
+        </h3>
+        <button type="button" onclick="closeAccountModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+      </div>
+      <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 leading-relaxed">
+        🔒 계좌 정보는 서버(구글 시트)에 저장되지 않고 현재 브라우저에만 보관됩니다.
+      </div>
+      <form onsubmit="handleSaveAccount(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">은행명</label>
+          <input id="accountBankInput" type="text" list="koreanBanks" placeholder="예: 카카오뱅크, 토스뱅크, 국민은행"
+            class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <datalist id="koreanBanks">
+            <option value="카카오뱅크"></option>
+            <option value="토스뱅크"></option>
+            <option value="케이뱅크"></option>
+            <option value="국민은행"></option>
+            <option value="신한은행"></option>
+            <option value="우리은행"></option>
+            <option value="하나은행"></option>
+            <option value="농협은행"></option>
+            <option value="기업은행"></option>
+            <option value="SC제일은행"></option>
+            <option value="새마을금고"></option>
+            <option value="우체국"></option>
+            <option value="부산은행"></option>
+            <option value="대구은행"></option>
+          </datalist>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">계좌번호</label>
+          <input id="accountNumberInput" type="text" inputmode="text" placeholder="예: 3333-01-1234567"
+            class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">예금주 <span class="font-normal text-slate-400">(선택)</span></label>
+          <input id="accountHolderInput" type="text" placeholder="예: 홍길동"
+            class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div class="pt-2 flex items-center justify-between gap-2">
+          <button id="deleteAccountBtn" type="button" onclick="handleDeleteAccount()"
+            class="hidden px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-xs font-semibold">
+            계좌 삭제
+          </button>
+          <div class="ml-auto flex gap-2">
+            <button type="button" onclick="closeAccountModal()"
+              class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold">
+              취소
+            </button>
+            <button type="submit"
+              class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold">
+              저장
+            </button>
+          </div>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -72,6 +136,10 @@ const state = {
   expenses: [],
   syncedAt: null,
   editingExpenseId: null,
+  pinPayer: true,
+  pinnedPayerId: '',
+  accounts: {},
+  accountModalParticipantId: null,
   form: {
     title: '',
     payments: [{ participantId: '', amount: '' }],
@@ -110,7 +178,67 @@ let pendingSyncCount = 0;
 const tempIdMap = {};
 
 function resolveId(id) {
-  return tempIdMap[id] || id;
+  let cur = id;
+  const seen = new Set();
+  while (cur && tempIdMap[cur] && !seen.has(cur)) {
+    seen.add(cur);
+    cur = tempIdMap[cur];
+  }
+  return cur;
+}
+
+function getAccountStorageKey(roomId) {
+  return `nanu_accounts_v1_${roomId}`;
+}
+
+function loadLocalAccounts(roomId) {
+  if (!roomId) return {};
+  try {
+    const raw = window.localStorage.getItem(getAccountStorageKey(roomId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveLocalAccounts(roomId, accounts) {
+  if (!roomId) return;
+  try {
+    const clean = {};
+    Object.keys(accounts || {}).forEach(k => {
+      const acc = accounts[k];
+      if (acc && (acc.bank || acc.number)) clean[k] = acc;
+    });
+    if (Object.keys(clean).length === 0) {
+      window.localStorage.removeItem(getAccountStorageKey(roomId));
+    } else {
+      window.localStorage.setItem(getAccountStorageKey(roomId), JSON.stringify(clean));
+    }
+  } catch (e) {
+    console.warn('로컬 계좌 저장 실패:', e);
+  }
+}
+
+function clearLocalAccounts(roomId) {
+  if (!roomId) return;
+  try {
+    window.localStorage.removeItem(getAccountStorageKey(roomId));
+  } catch (e) {
+    console.warn('로컬 계좌 삭제 실패:', e);
+  }
+}
+
+function formatAccountDisplay(acc) {
+  if (!acc) return '';
+  const base = `${acc.bank || ''} ${acc.number || ''}`.trim();
+  return acc.holder ? `${base} (${acc.holder})` : base;
+}
+
+function formatAccountCopy(acc) {
+  if (!acc) return '';
+  return `${acc.bank || ''} ${acc.number || ''}`.trim();
 }
 
 function replaceIdInState(oldId, newId) {
@@ -124,8 +252,30 @@ function replaceIdInState(oldId, newId) {
     e.splitTargets = e.splitTargets.map(id => (id === oldId ? newId : id));
   });
   if (state.editingExpenseId === oldId) state.editingExpenseId = newId;
+  if (state.pinnedPayerId === oldId) state.pinnedPayerId = newId;
+  if (state.accountModalParticipantId === oldId) state.accountModalParticipantId = newId;
+  if (state.accounts && state.accounts[oldId]) {
+    if (!state.accounts[newId]) state.accounts[newId] = state.accounts[oldId];
+    delete state.accounts[oldId];
+    saveLocalAccounts(state.roomId, state.accounts);
+  }
   state.form.payments.forEach(p => { if (p.participantId === oldId) p.participantId = newId; });
   state.form.splitTargets = state.form.splitTargets.map(id => (id === oldId ? newId : id));
+
+  // 진행 중인 입력 폼 DOM의 임시 ID도 리렌더링(포커스 끊김) 없이 즉시 치환
+  const formCard = document.getElementById('expenseFormCard');
+  if (formCard) {
+    formCard.querySelectorAll('select').forEach(sel => {
+      const wasSelected = sel.value === oldId;
+      sel.querySelectorAll('option').forEach(opt => {
+        if (opt.value === oldId) opt.value = newId;
+      });
+      if (wasSelected) sel.value = newId;
+    });
+    formCard.querySelectorAll('input[name="splitTarget"]').forEach(cb => {
+      if (cb.value === oldId) cb.value = newId;
+    });
+  }
 }
 
 function updateSyncBadge() {
@@ -171,9 +321,9 @@ function calculateSettlement(participants, expenses) {
   const warnings = [];
 
   expenses.forEach(exp => {
-    const validPayments = (exp.payments || []).filter(
-      p => paidMap.hasOwnProperty(p.participantId) && Number.isInteger(p.amount) && p.amount > 0
-    );
+    const validPayments = (exp.payments || [])
+      .map(p => ({ ...p, participantId: resolveId(p.participantId) }))
+      .filter(p => paidMap.hasOwnProperty(p.participantId) && Number.isInteger(p.amount) && p.amount > 0);
     const expTotal = validPayments.reduce((sum, p) => sum + p.amount, 0);
     totalExpense += expTotal;
 
@@ -181,7 +331,9 @@ function calculateSettlement(participants, expenses) {
       paidMap[p.participantId] += p.amount;
     });
 
-    const validTargets = (exp.splitTargets || []).filter(id => shareMap.hasOwnProperty(id));
+    const validTargets = (exp.splitTargets || [])
+      .map(id => resolveId(id))
+      .filter(id => shareMap.hasOwnProperty(id));
     if (validTargets.length === 0) {
       warnings.push({
         expenseId: exp.id,
@@ -309,7 +461,12 @@ function closeTestModal() {
 // 4. 유틸리티 & GAS Fetch API 래퍼
 // =========================================================================
 function escapeHtml(str) {
-  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatWon(n) {
@@ -398,6 +555,10 @@ async function handleCreateRoom(e) {
     state.title = res.title;
     state.participants = [];
     state.expenses = [];
+    state.accounts = {};
+    state.pinnedPayerId = '';
+    state.accountModalParticipantId = null;
+    clearLocalAccounts(state.roomId);
     state.syncedAt = new Date().toISOString();
     updateBrowserUrl(state.roomId);
     resetExpenseForm();
@@ -430,15 +591,23 @@ async function loadRoom(roomId) {
     if (!res || !res.exists) {
       alert('존재하지 않는 방 코드입니다: ' + roomId);
       state.roomId = '';
+      state.accounts = {};
+      state.pinnedPayerId = '';
+      state.accountModalParticipantId = null;
       updateBrowserUrl('');
       render();
       return;
     }
+    const isSameRoom = res.roomId === state.roomId;
     state.roomId = res.roomId;
     state.title = res.title;
     state.participants = res.participants || [];
     state.expenses = res.expenses || [];
     state.syncedAt = res.syncedAt;
+    state.accounts = loadLocalAccounts(state.roomId);
+    if (!isSameRoom || !state.participants.some(p => p.id === state.pinnedPayerId)) {
+      state.pinnedPayerId = state.participants[0] ? state.participants[0].id : '';
+    }
     updateBrowserUrl(state.roomId);
     if (!state.editingExpenseId) resetExpenseForm();
     render();
@@ -451,6 +620,9 @@ async function loadRoom(roomId) {
 
 function leaveRoom() {
   state.roomId = '';
+  state.pinnedPayerId = '';
+  state.accounts = {};
+  state.accountModalParticipantId = null;
   updateBrowserUrl('');
   render();
 }
@@ -470,6 +642,9 @@ function handleAddParticipant(e) {
   names.forEach((name, idx) => {
     const tempId = `tmp_p_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
     state.participants.push({ id: tempId, name });
+    if (!state.pinnedPayerId) {
+      state.pinnedPayerId = tempId;
+    }
     if (!state.editingExpenseId) {
       state.form.splitTargets.push(tempId);
       if (state.form.payments.length > 0 && !state.form.payments[0].participantId) {
@@ -485,20 +660,30 @@ function handleAddParticipant(e) {
   addedItems.forEach(({ tempId, name }) => {
     enqueueSync(async () => {
       const res = await callApi('addParticipant', { roomId: state.roomId, name });
-      const matched = [...(res.participants || [])].reverse().find(p => p.name === name);
-      if (matched) replaceIdInState(tempId, matched.id);
+      let newRealId = res.participant && res.participant.id;
+      if (!newRealId) {
+        const knownRealIds = new Set(
+          state.participants.map(p => p.id).filter(id => !String(id).startsWith('tmp_'))
+        );
+        const list = res.participants || [];
+        const unmatched = [...list].reverse().find(p => p.name === name && !knownRealIds.has(p.id));
+        const fallback = [...list].reverse().find(p => p.name === name);
+        newRealId = (unmatched || fallback)?.id;
+      }
+      if (newRealId) replaceIdInState(tempId, newRealId);
     });
   });
 }
 
 /** 참여자 즉시 삭제 */
 function handleDeleteParticipant(pid) {
+  pid = resolveId(pid);
   syncFormFromDom();
   const person = state.participants.find(p => p.id === pid);
   if (!person) return;
 
   const isUsed = state.expenses.some(
-    ex => ex.payments.some(p => p.participantId === pid) || ex.splitTargets.includes(pid)
+    ex => ex.payments.some(p => resolveId(p.participantId) === pid) || ex.splitTargets.some(id => resolveId(id) === pid)
   );
   const msg = isUsed
     ? `'${person.name}' 님은 이미 지출 내역에 포함되어 있습니다.\n삭제하면 해당 지출의 결제/정산 대상에서도 제외됩니다. 계속할까요?`
@@ -508,15 +693,25 @@ function handleDeleteParticipant(pid) {
 
   state.participants = state.participants.filter(p => p.id !== pid);
   state.expenses.forEach(ex => {
-    ex.payments = ex.payments.filter(p => p.participantId !== pid);
-    ex.splitTargets = ex.splitTargets.filter(id => id !== pid);
+    ex.payments = ex.payments.filter(p => resolveId(p.participantId) !== pid);
+    ex.splitTargets = ex.splitTargets.filter(id => resolveId(id) !== pid);
   });
-  state.form.splitTargets = state.form.splitTargets.filter(id => id !== pid);
+  state.form.splitTargets = state.form.splitTargets.filter(id => resolveId(id) !== pid);
   state.form.payments.forEach(p => {
-    if (p.participantId === pid) {
+    if (resolveId(p.participantId) === pid) {
       p.participantId = state.participants[0] ? state.participants[0].id : '';
     }
   });
+  if (resolveId(state.pinnedPayerId) === pid) {
+    state.pinnedPayerId = state.participants[0] ? state.participants[0].id : '';
+  }
+  if (state.accounts && state.accounts[pid]) {
+    delete state.accounts[pid];
+    saveLocalAccounts(state.roomId, state.accounts);
+  }
+  if (state.accountModalParticipantId === pid) {
+    closeAccountModal();
+  }
 
   render();
 
@@ -527,10 +722,14 @@ function handleDeleteParticipant(pid) {
 
 function resetExpenseForm() {
   state.editingExpenseId = null;
-  const firstId = state.participants[0] ? state.participants[0].id : '';
+  const fallbackId = state.participants[0] ? state.participants[0].id : '';
+  const pinnedId = resolveId(state.pinnedPayerId);
+  const defaultPayerId = state.pinPayer && state.participants.some(p => p.id === pinnedId)
+    ? pinnedId
+    : fallbackId;
   state.form = {
     title: '',
-    payments: [{ participantId: firstId, amount: '' }],
+    payments: [{ participantId: defaultPayerId, amount: '' }],
     splitTargets: state.participants.map(p => p.id)
   };
 }
@@ -542,14 +741,47 @@ function syncFormFromDom() {
   const payRows = document.querySelectorAll('[data-pay-idx]');
   if (payRows.length > 0) {
     state.form.payments = Array.from(payRows).map(row => ({
-      participantId: row.querySelector('select').value,
+      participantId: resolveId(row.querySelector('select').value),
       amount: row.querySelector('input').value
     }));
   }
 
   const splitBoxes = document.querySelectorAll('input[name="splitTarget"]');
   if (splitBoxes.length > 0) {
-    state.form.splitTargets = Array.from(splitBoxes).filter(cb => cb.checked).map(cb => cb.value);
+    state.form.splitTargets = [...new Set(
+      Array.from(splitBoxes).filter(cb => cb.checked).map(cb => resolveId(cb.value))
+    )];
+  }
+}
+
+function handlePayerSelectChange(idx, val) {
+  const resolvedVal = resolveId(val);
+  if (state.form.payments[idx]) {
+    state.form.payments[idx].participantId = resolvedVal;
+  }
+  if (idx === 0 && state.pinPayer && !state.editingExpenseId) {
+    state.pinnedPayerId = resolvedVal;
+  }
+}
+
+function togglePinPayer(checked) {
+  syncFormFromDom();
+  state.pinPayer = Boolean(checked);
+  if (state.pinPayer) {
+    const currentFirst = state.form.payments[0]?.participantId;
+    const fallbackId = state.participants[0] ? state.participants[0].id : '';
+    state.pinnedPayerId = resolveId(currentFirst || fallbackId);
+  }
+  render();
+}
+
+function handleSplitCheckboxChange(checkbox) {
+  const label = checkbox && checkbox.closest ? checkbox.closest('label') : null;
+  if (!label) return;
+  if (checkbox.checked) {
+    label.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer bg-indigo-50 border-indigo-300 text-indigo-800 font-medium';
+  } else {
+    label.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer bg-white border-slate-200 text-slate-600';
   }
 }
 
@@ -574,13 +806,14 @@ function toggleAllSplits(selectAll) {
 }
 
 function startEditExpense(expId) {
+  expId = resolveId(expId);
   const exp = state.expenses.find(e => e.id === expId);
   if (!exp) return;
   state.editingExpenseId = exp.id;
   state.form = {
     title: exp.title,
-    payments: exp.payments.map(p => ({ participantId: p.participantId, amount: String(p.amount) })),
-    splitTargets: [...exp.splitTargets]
+    payments: exp.payments.map(p => ({ participantId: resolveId(p.participantId), amount: String(p.amount) })),
+    splitTargets: exp.splitTargets.map(id => resolveId(id))
   };
   render();
   document.getElementById('expenseFormCard')?.scrollIntoView({ behavior: 'smooth' });
@@ -597,25 +830,27 @@ function handleSaveExpense(e) {
   const payments = [];
   for (const p of state.form.payments) {
     const amt = Number(String(p.amount).replace(/,/g, ''));
-    if (!p.participantId) return alert('결제자를 선택해 주세요.');
+    const pid = resolveId(p.participantId);
+    if (!pid) return alert('결제자를 선택해 주세요.');
     if (!Number.isInteger(amt) || amt <= 0) return alert('결제 금액은 1원 이상의 양의 정수로 입력해 주세요.');
-    payments.push({ participantId: p.participantId, amount: amt });
+    payments.push({ participantId: pid, amount: amt });
   }
 
-  if (state.form.splitTargets.length === 0) {
+  const normalizedTargets = [...new Set(state.form.splitTargets.map(id => resolveId(id)))];
+  if (normalizedTargets.length === 0) {
     if (!confirm('정산 대상자가 0명입니다. 경고 상태로 저장할까요?')) return;
   }
 
   const isEdit = Boolean(state.editingExpenseId);
   const targetId = isEdit
-    ? state.editingExpenseId
+    ? resolveId(state.editingExpenseId)
     : `tmp_e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
   const newExp = {
     id: targetId,
     title,
     payments,
-    splitTargets: [...state.form.splitTargets]
+    splitTargets: normalizedTargets
   };
 
   if (isEdit) {
@@ -623,28 +858,52 @@ function handleSaveExpense(e) {
     if (idx !== -1) state.expenses[idx] = newExp;
   } else {
     state.expenses.push(newExp);
+    if (state.pinPayer && payments.length > 0) {
+      state.pinnedPayerId = payments[0].participantId;
+    }
   }
 
   resetExpenseForm();
   render();
 
   enqueueSync(async () => {
+    const resolvedPayments = newExp.payments.map(p => ({
+      participantId: resolveId(p.participantId),
+      amount: p.amount
+    }));
+    const resolvedTargets = newExp.splitTargets.map(resolveId);
+    const hasUnresolved = resolvedPayments.some(p => String(p.participantId).startsWith('tmp_p_'))
+      || resolvedTargets.some(id => String(id).startsWith('tmp_p_'));
+    if (hasUnresolved) {
+      throw new Error('참여자 ID 동기화가 완료되지 않았습니다.');
+    }
+
     const resolvedExpense = {
       id: isEdit ? resolveId(targetId) : null,
       title: newExp.title,
-      payments: newExp.payments.map(p => ({ participantId: resolveId(p.participantId), amount: p.amount })),
-      splitTargets: newExp.splitTargets.map(resolveId)
+      payments: resolvedPayments,
+      splitTargets: resolvedTargets
     };
     const res = await callApi('saveExpense', { roomId: state.roomId, expense: resolvedExpense });
     if (!isEdit) {
-      const matched = [...(res.expenses || [])].reverse().find(x => x.title === newExp.title);
-      if (matched) replaceIdInState(targetId, matched.id);
+      let newRealId = res.expense && res.expense.id;
+      if (!newRealId) {
+        const knownRealIds = new Set(
+          state.expenses.map(x => x.id).filter(id => !String(id).startsWith('tmp_'))
+        );
+        const list = res.expenses || [];
+        const unmatched = [...list].reverse().find(x => x.title === newExp.title && !knownRealIds.has(x.id));
+        const fallback = [...list].reverse().find(x => x.title === newExp.title);
+        newRealId = (unmatched || fallback)?.id;
+      }
+      if (newRealId) replaceIdInState(targetId, newRealId);
     }
   });
 }
 
 /** 지출 항목 즉시 삭제 */
 function handleDeleteExpense(expId) {
+  expId = resolveId(expId);
   if (!confirm('이 지출 항목을 삭제할까요?')) return;
 
   state.expenses = state.expenses.filter(x => x.id !== expId);
@@ -660,8 +919,82 @@ function applyRoomData(res) {
   state.participants = res.participants || [];
   state.expenses = res.expenses || [];
   state.syncedAt = res.syncedAt;
+  state.pinnedPayerId = state.participants[0] ? state.participants[0].id : '';
   resetExpenseForm();
   render();
+}
+
+// =========================================================================
+// 5-1. 계좌 입력 모달 (브라우저 localStorage 전용 · 서버 미전송)
+// =========================================================================
+function openAccountModal(pid) {
+  pid = resolveId(pid);
+  const person = state.participants.find(p => p.id === pid);
+  if (!person) return;
+
+  state.accountModalParticipantId = pid;
+  const existing = state.accounts[pid] || {};
+  document.getElementById('accountModalName').textContent = person.name;
+  document.getElementById('accountBankInput').value = existing.bank || '';
+  document.getElementById('accountNumberInput').value = existing.number || '';
+  document.getElementById('accountHolderInput').value = existing.holder || '';
+
+  const delBtn = document.getElementById('deleteAccountBtn');
+  if (delBtn) {
+    if (existing.bank || existing.number) delBtn.classList.remove('hidden');
+    else delBtn.classList.add('hidden');
+  }
+
+  const modal = document.getElementById('accountModal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  document.getElementById('accountBankInput')?.focus();
+}
+
+function closeAccountModal() {
+  state.accountModalParticipantId = null;
+  const modal = document.getElementById('accountModal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+}
+
+function handleSaveAccount(e) {
+  e.preventDefault();
+  const pid = resolveId(state.accountModalParticipantId);
+  if (!pid) return;
+
+  const bank = document.getElementById('accountBankInput').value.trim();
+  const number = document.getElementById('accountNumberInput').value.trim();
+  const holder = document.getElementById('accountHolderInput').value.trim();
+
+  if (!bank) return alert('은행명을 입력해 주세요.');
+  if (!number) return alert('계좌번호를 입력해 주세요.');
+
+  state.accounts[pid] = { bank, number, holder };
+  saveLocalAccounts(state.roomId, state.accounts);
+  closeAccountModal();
+  render();
+  showToast('계좌가 현재 브라우저에만 저장되었습니다.');
+}
+
+function handleDeleteAccount() {
+  const pid = resolveId(state.accountModalParticipantId);
+  if (!pid) return;
+  delete state.accounts[pid];
+  saveLocalAccounts(state.roomId, state.accounts);
+  closeAccountModal();
+  render();
+  showToast('저장된 계좌를 삭제했습니다.');
+}
+
+function handleClearAllAccounts() {
+  if (!confirm('이 브라우저에 저장된 현재 방의 모든 계좌 정보를 삭제할까요?')) return;
+  state.accounts = {};
+  clearLocalAccounts(state.roomId);
+  render();
+  showToast('이 브라우저의 계좌 정보를 모두 삭제했습니다.');
 }
 
 // =========================================================================
@@ -679,6 +1012,21 @@ function copyKakaoSummary() {
   if (transfers.length === 0) lines.push('- 정산할 송금 내역이 없습니다.');
   else transfers.forEach(t => lines.push(`• ${t.fromName} → ${t.toName}: ${formatWon(t.amount)}`));
 
+  const accountEntries = [];
+  const seenRecipients = new Set();
+  transfers.forEach(t => {
+    const toId = resolveId(t.toId);
+    if (seenRecipients.has(toId)) return;
+    seenRecipients.add(toId);
+    const acc = state.accounts[toId];
+    if (acc && (acc.bank || acc.number)) {
+      accountEntries.push(`• ${t.toName}: ${formatAccountDisplay(acc)}`);
+    }
+  });
+  if (accountEntries.length > 0) {
+    lines.push('', '🏦 입금 계좌 안내', ...accountEntries);
+  }
+
   lines.push('', '📊 개인별 내역 (결제 / 부담 / 순잔액)');
   balances.forEach(b => {
     const sign = b.net > 0 ? '+' : '';
@@ -691,6 +1039,8 @@ function copyKakaoSummary() {
 
 function handleResetRoom() {
   if (!confirm('이 방의 모든 참여자와 지출 내역을 초기화할까요?')) return;
+  state.accounts = {};
+  clearLocalAccounts(state.roomId);
   applyRoomData({ participants: [], expenses: [] });
   enqueueSync(async () => {
     await callApi('replaceRoomData', { roomId: state.roomId, payload: { participants: [], expenses: [] } });
@@ -747,6 +1097,7 @@ if (!state.roomId) {
 
   const calc = calculateSettlement(state.participants, state.expenses);
   const pMap = Object.fromEntries(state.participants.map(p => [p.id, p.name]));
+  const localAccountCount = Object.keys(state.accounts || {}).length;
 
   root.innerHTML = `
     <header class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 mb-5">
@@ -804,14 +1155,26 @@ if (!state.roomId) {
           <div class="flex flex-wrap gap-1.5">
             ${state.participants.length === 0
               ? '<p class="text-xs text-slate-400">참여자를 먼저 추가해 주세요.</p>'
-              : state.participants.map(p => `
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-medium">
-                  ${escapeHtml(p.name)}
-                  <button onclick="handleDeleteParticipant('${p.id}')" class="text-slate-400 hover:text-rose-600 font-bold">&times;</button>
-                </span>
-              `).join('')
+              : state.participants.map(p => {
+                const hasAcc = Boolean(state.accounts && state.accounts[p.id]);
+                return `
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-medium">
+                    ${escapeHtml(p.name)}
+                    <button type="button" onclick="openAccountModal('${escapeHtml(p.id)}')"
+                      title="${hasAcc ? escapeHtml(formatAccountDisplay(state.accounts[p.id])) + ' (브라우저 전용)' : '정산 계좌 입력 (브라우저 전용)'}"
+                      class="${hasAcc ? 'text-emerald-600 hover:text-emerald-700' : 'text-slate-400 hover:text-indigo-600'} text-[11px] leading-none">🏦</button>
+                    <button type="button" onclick="handleDeleteParticipant('${escapeHtml(p.id)}')" class="text-slate-400 hover:text-rose-600 font-bold">&times;</button>
+                  </span>
+                `;
+              }).join('')
             }
           </div>
+          ${localAccountCount > 0 ? `
+            <div class="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+              <span>🔒 이 기기에 계좌 ${localAccountCount}건 보관 중 (서버 미저장)</span>
+              <button type="button" onclick="handleClearAllAccounts()" class="text-rose-500 hover:underline font-medium">모두 지우기</button>
+            </div>
+          ` : ''}
         </section>
 
         <section id="expenseFormCard" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
@@ -831,15 +1194,22 @@ if (!state.roomId) {
               </div>
 
               <div>
-                <div class="flex items-center justify-between mb-1.5">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
                   <label class="text-xs font-semibold text-slate-600">결제자 및 금액 (원)</label>
-                  <button type="button" onclick="addPayerRow()" class="text-xs text-indigo-600 font-semibold hover:underline">+ 결제자 추가</button>
+                  <div class="flex items-center gap-3">
+                    <label class="inline-flex items-center gap-1 text-xs text-slate-600 cursor-pointer select-none">
+                      <input id="pinPayerCheckbox" type="checkbox" ${state.pinPayer ? 'checked' : ''}
+                        onchange="togglePinPayer(this.checked)" class="accent-indigo-600" />
+                      <span>📌 결제자 고정</span>
+                    </label>
+                    <button type="button" onclick="addPayerRow()" class="text-xs text-indigo-600 font-semibold hover:underline">+ 결제자 추가</button>
+                  </div>
                 </div>
                 <div class="space-y-2">
                   ${state.form.payments.map((pay, idx) => `
                     <div data-pay-idx="${idx}" class="flex gap-2 items-center">
-                      <select class="w-1/3 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white">
-                        ${state.participants.map(p => `<option value="${p.id}" ${p.id === pay.participantId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+                      <select onchange="handlePayerSelectChange(${idx}, this.value)" class="w-1/3 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white">
+                        ${state.participants.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === resolveId(pay.participantId) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
                       </select>
                       <input type="number" min="1" step="1" value="${escapeHtml(pay.amount)}" placeholder="금액"
                         class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm text-right" />
@@ -859,10 +1229,10 @@ if (!state.roomId) {
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   ${state.participants.map(p => {
-                    const checked = state.form.splitTargets.includes(p.id);
+                    const checked = state.form.splitTargets.map(resolveId).includes(p.id);
                     return `
                       <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300 text-indigo-800 font-medium' : 'bg-white border-slate-200 text-slate-600'}">
-                        <input type="checkbox" name="splitTarget" value="${p.id}" ${checked ? 'checked' : ''} class="accent-indigo-600" />
+                        <input type="checkbox" name="splitTarget" value="${escapeHtml(p.id)}" ${checked ? 'checked' : ''} onchange="handleSplitCheckboxChange(this)" class="accent-indigo-600" />
                         <span class="truncate">${escapeHtml(p.name)}</span>
                       </label>
                     `;
@@ -897,16 +1267,39 @@ if (!state.roomId) {
               <p class="text-xs text-slate-400 bg-slate-50 rounded-xl p-3">정산할 송금 내역이 없습니다.</p>
             ` : `
               <div class="space-y-2">
-                ${calc.transfers.map(t => `
-                  <div class="flex items-center justify-between px-3.5 py-2.5 bg-indigo-50/70 border border-indigo-100 rounded-xl text-sm">
-                    <div class="font-medium text-slate-800">
-                      <span class="font-bold text-rose-600">${escapeHtml(t.fromName)}</span>
-                      <span class="mx-1.5 text-slate-400">→</span>
-                      <span class="font-bold text-emerald-600">${escapeHtml(t.toName)}</span>
+                ${calc.transfers.map(t => {
+                  const toId = resolveId(t.toId);
+                  const acc = state.accounts && state.accounts[toId];
+                  return `
+                    <div class="px-3.5 py-2.5 bg-indigo-50/70 border border-indigo-100 rounded-xl text-sm">
+                      <div class="flex items-center justify-between">
+                        <div class="font-medium text-slate-800">
+                          <span class="font-bold text-rose-600">${escapeHtml(t.fromName)}</span>
+                          <span class="mx-1.5 text-slate-400">→</span>
+                          <span class="font-bold text-emerald-600">${escapeHtml(t.toName)}</span>
+                        </div>
+                        <div class="font-bold text-indigo-700">${formatWon(t.amount)}</div>
+                      </div>
+                      <div class="mt-1.5 pt-1.5 border-t border-indigo-100/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        ${acc ? `
+                          <span class="text-slate-600 font-medium">🏦 ${escapeHtml(formatAccountDisplay(acc))}</span>
+                          <div class="flex items-center gap-2">
+                            <button type="button" onclick="copyToClipboard('${escapeHtml(formatAccountCopy(acc))}', '계좌번호가 복사되었습니다!')"
+                              class="px-2 py-0.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md font-semibold">
+                              계좌 복사
+                            </button>
+                            <button type="button" onclick="openAccountModal('${escapeHtml(toId)}')"
+                              class="text-slate-400 hover:text-slate-600 underline">수정</button>
+                          </div>
+                        ` : `
+                          <span class="text-slate-400">등록된 계좌 없음 (브라우저 전용)</span>
+                          <button type="button" onclick="openAccountModal('${escapeHtml(toId)}')"
+                            class="text-indigo-600 hover:underline font-medium">+ ${escapeHtml(t.toName)} 계좌 입력</button>
+                        `}
+                      </div>
                     </div>
-                    <div class="font-bold text-indigo-700">${formatWon(t.amount)}</div>
-                  </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
             `}
           </div>
@@ -951,8 +1344,8 @@ if (!state.roomId) {
             <div class="space-y-2.5">
               ${state.expenses.map(ex => {
                 const total = ex.payments.reduce((s, p) => s + p.amount, 0);
-                const payersText = ex.payments.map(p => `${pMap[p.participantId] || '?'}(${formatWon(p.amount)})`).join(', ');
-                const targetsText = ex.splitTargets.map(id => pMap[id] || '?').join(', ');
+                const payersText = ex.payments.map(p => `${pMap[resolveId(p.participantId)] || '?'}(${formatWon(p.amount)})`).join(', ');
+                const targetsText = ex.splitTargets.map(id => pMap[resolveId(id)] || '?').join(', ');
                 return `
                   <div class="p-3 rounded-xl border border-slate-200 hover:border-slate-300 transition">
                     <div class="flex items-start justify-between gap-2">
@@ -966,8 +1359,8 @@ if (!state.roomId) {
                       <div class="text-right shrink-0">
                         <div class="font-bold text-sm text-slate-900">${formatWon(total)}</div>
                         <div class="mt-1.5 space-x-2 text-xs">
-                          <button onclick="startEditExpense('${ex.id}')" class="text-indigo-600 hover:underline">수정</button>
-                          <button onclick="handleDeleteExpense('${ex.id}')" class="text-rose-500 hover:underline">삭제</button>
+                          <button onclick="startEditExpense('${escapeHtml(ex.id)}')" class="text-indigo-600 hover:underline">수정</button>
+                          <button onclick="handleDeleteExpense('${escapeHtml(ex.id)}')" class="text-rose-500 hover:underline">삭제</button>
                         </div>
                       </div>
                     </div>
