@@ -837,7 +837,7 @@ function applyRoomData(res) {
 }
 
 // =========================================================================
-// 6. 편의 기능 (카카오톡 복사 모달 / 전체 초기화)
+// 6. 편의 기능 (카카오톡 복사 모달)
 // =========================================================================
 function buildKakaoSummaryText(accountEntries = []) {
   const { totalExpense, transfers } = calculateSettlement(state.participants, state.expenses);
@@ -1059,14 +1059,6 @@ function copyKakaoSummary() {
   openKakaoCopyModal();
 }
 
-function handleResetRoom() {
-  if (!confirm('이 방의 모든 참여자와 지출 내역을 초기화할까요?')) return;
-  applyRoomData({ participants: [], expenses: [] });
-  enqueueSync(async () => {
-    await callApi('replaceRoomData', { roomId: state.roomId, payload: { participants: [], expenses: [] } });
-  });
-}
-
 // =========================================================================
 // 7. 화면 렌더링
 // =========================================================================
@@ -1137,17 +1129,9 @@ if (!state.roomId) {
             class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">
             🔄 새로고침
           </button>
-          <button onclick="runUnitTests()"
-            class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold rounded-lg">
-            🧪 정산 엔진 검증
-          </button>
-          <button onclick="handleResetRoom()"
-            class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-semibold rounded-lg">
-            초기화
-          </button>
           <button onclick="leaveRoom()"
             class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-xs font-medium rounded-lg">
-            방 나가기
+            🏠 홈으로
           </button>
         </div>
       </div>
