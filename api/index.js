@@ -92,7 +92,7 @@ module.exports = async (req, res) => {
     }
   }
 
-  const gaId = String(process.env.GA_MEASUREMENT_ID || '').trim();
+  const gaId = String(process.env.GA_MEASUREMENT_ID || 'G-FRD167LCGC').trim();
   if (/^G-[A-Z0-9]+$/i.test(gaId)) {
     headInjections.push(
       `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}"></script>`,
