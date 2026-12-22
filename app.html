@@ -185,8 +185,8 @@ const state = {
   editingExpenseId: null,
   pinPayer: true,
   pinnedPayerId: '',
-  expenseView: null,      // null이면 자동(일자별 보기가 가능하면 일자별), 'timeline' | 'list'
-  collapsedDays: {},
+  expenseView: null,      // null이면 자동(일자별 보기가 가능하면 일자별), 'timeline' | 'payer' | 'list'
+  collapsedGroups: {},
   form: {
     title: '',
     payments: [{ participantId: '', amount: '' }],
@@ -815,7 +815,7 @@ function leaveRoom(focusCreate = false) {
   state.editingExpenseId = null;
   state.pinnedPayerId = '';
   state.expenseView = null;
-  state.collapsedDays = {};
+  state.collapsedGroups = {};
   updateBrowserUrl('', false);
   render();
   trackPageView('home');
@@ -1435,16 +1435,56 @@ function buildExpenseTimeline(expenses) {
   return { eligible: true, groups };
 }
 
+/**
+ * 결제자별 보기용 묶음. 한 지출을 여러 명이 나눠 냈으면 각자 낸 금액만큼 각 묶음에 들어가므로,
+ * 묶음 소계는 개인별 정산 내역의 "총 결제"와 같다.
+ */
+function buildPayerGroups(expenses, participants) {
+  const order = (participants || []).map(p => p.id);
+  const nameOf = Object.fromEntries((participants || []).map(p => [p.id, p.name]));
+  const byPayer = new Map();
+
+  (expenses || []).forEach(ex => {
+    const total = (ex.payments || []).reduce((s, p) => s + p.amount, 0);
+    const paidBy = new Map();
+    (ex.payments || []).forEach(p => {
+      const id = resolveId(p.participantId);
+      paidBy.set(id, (paidBy.get(id) || 0) + p.amount);
+    });
+    paidBy.forEach((amount, id) => {
+      if (!byPayer.has(id)) byPayer.set(id, []);
+      byPayer.get(id).push({ ex, total, payerAmount: amount });
+    });
+  });
+
+  const rank = id => (order.indexOf(id) === -1 ? order.length : order.indexOf(id));
+  const groups = [...byPayer.keys()]
+    .sort((a, b) => rank(a) - rank(b))
+    .map(id => {
+      const items = byPayer.get(id);
+      return {
+        key: `p${id}`,
+        heading: nameOf[id] || '?',
+        label: '',
+        items,
+        total: items.reduce((s, e) => s + e.payerAmount, 0)
+      };
+    });
+
+  // 결제한 사람이 2명 이상일 때만 의미가 있다
+  return { eligible: groups.length >= 2, groups };
+}
+
 function setExpenseView(view) {
   syncFormFromDom();
-  state.expenseView = view === 'list' ? 'list' : 'timeline';
+  state.expenseView = ['timeline', 'payer', 'list'].includes(view) ? view : 'list';
   render();
   trackEvent('expense_view_changed', { view: state.expenseView, is_demo: state.isDemo });
 }
 
 // <details>의 toggle 이벤트에서 호출된다. 접힘 상태만 기억하고 다시 그리지는 않는다.
-function handleDayToggle(key, isOpen) {
-  state.collapsedDays[key] = !isOpen;
+function handleGroupToggle(key, isOpen) {
+  state.collapsedGroups[key] = !isOpen;
 }
 
 function formatEntryTime(date) {
@@ -1452,9 +1492,15 @@ function formatEntryTime(date) {
   return `${String(date.hour).padStart(2, '0')}:${String(date.minute).padStart(2, '0')}`;
 }
 
-/** 지출 카드 1건. entry가 있으면 일자별 보기용(왼쪽에 시각, 제목에서 날짜 표기 제외)으로 그린다. */
+/**
+ * 지출 카드 1건. entry는 묶음 보기에서만 넘어온다.
+ * - entry.date가 있으면 일자별 보기: 왼쪽에 시각을 두고 제목에서 날짜 표기를 뺀다.
+ * - entry.payerAmount가 있으면 결제자별 보기: 그 사람이 낸 금액을 크게 보여준다.
+ */
 function renderExpenseCard(ex, pMap, entry) {
   const total = ex.payments.reduce((s, p) => s + p.amount, 0);
+  const isPayerShare = Boolean(entry) && entry.payerAmount !== undefined;
+  const shownAmount = isPayerShare ? entry.payerAmount : total;
   const payersText = ex.payments.map(p => `${pMap[resolveId(p.participantId)] || '?'}(${formatWon(p.amount)})`).join(', ');
   const targetsText = ex.splitTargets.map(id => pMap[resolveId(id)] || '?').join(', ');
   const title = entry && entry.date ? entry.date.rest : ex.title;
@@ -1477,7 +1523,8 @@ function renderExpenseCard(ex, pMap, entry) {
           </div>
         </div>
         <div class="text-right shrink-0">
-          <div class="font-bold text-sm text-slate-900">${formatWon(total)}</div>
+          <div class="font-bold text-sm text-slate-900">${formatWon(shownAmount)}</div>
+          ${isPayerShare && shownAmount !== total ? `<div class="text-[11px] text-slate-400">전체 ${formatWon(total)} 중</div>` : ''}
           <div class="mt-1.5 space-x-2 text-xs">
             <button onclick="startEditExpense('${escapeHtml(ex.id)}')" class="text-indigo-600 hover:underline">수정</button>
             <button onclick="handleDeleteExpense('${escapeHtml(ex.id)}')" class="text-rose-500 hover:underline">삭제</button>
@@ -1488,16 +1535,16 @@ function renderExpenseCard(ex, pMap, entry) {
   `;
 }
 
-function renderExpenseDayGroup(group, pMap) {
-  const collapsed = Boolean(state.collapsedDays[group.key]);
+function renderExpenseGroup(group, pMap) {
+  const collapsed = Boolean(state.collapsedGroups[group.key]);
   return `
-    <details class="group" ${collapsed ? '' : 'open'} ontoggle="handleDayToggle('${group.key}', this.open)">
+    <details class="group" ${collapsed ? '' : 'open'} ontoggle="handleGroupToggle('${escapeHtml(group.key)}', this.open)">
       <summary class="cursor-pointer select-none list-none flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
-        <span class="flex items-baseline gap-2">
-          <span class="text-xs font-bold text-indigo-700">${group.heading}</span>
-          ${group.label ? `<span class="text-xs font-semibold text-slate-600">${group.label}</span>` : ''}
+        <span class="flex items-baseline gap-2 min-w-0">
+          <span class="text-xs font-bold text-indigo-700 truncate">${escapeHtml(group.heading)}</span>
+          ${group.label ? `<span class="text-xs font-semibold text-slate-600">${escapeHtml(group.label)}</span>` : ''}
         </span>
-        <span class="flex items-center gap-2 text-xs text-slate-500">
+        <span class="flex items-center gap-2 text-xs text-slate-500 shrink-0">
           <span>${group.items.length}건 · <b class="text-slate-800">${formatWon(group.total)}</b></span>
           <span class="text-slate-400 group-open:rotate-180 transition">▾</span>
         </span>
@@ -1631,7 +1678,17 @@ function render() {
   const calc = calculateSettlement(state.participants, state.expenses);
   const pMap = Object.fromEntries(state.participants.map(p => [p.id, p.name]));
   const timeline = buildExpenseTimeline(state.expenses);
-  const expenseView = timeline.eligible ? (state.expenseView || 'timeline') : 'list';
+  const payerGroups = buildPayerGroups(state.expenses, state.participants);
+  const expenseViews = [
+    ...(timeline.eligible ? [{ id: 'timeline', label: '일자별' }] : []),
+    ...(payerGroups.eligible ? [{ id: 'payer', label: '결제자별' }] : []),
+    { id: 'list', label: '입력순' }
+  ];
+  // 고른 보기를 더는 쓸 수 없게 되면(예: 결제자가 1명으로 줄어듦) 기본 보기로 돌아간다
+  const expenseView = expenseViews.some(v => v.id === state.expenseView)
+    ? state.expenseView
+    : (timeline.eligible ? 'timeline' : 'list');
+  const expenseGroups = expenseView === 'timeline' ? timeline.groups : expenseView === 'payer' ? payerGroups.groups : null;
 
   root.innerHTML = `
     <header class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 mb-5">
@@ -1850,20 +1907,20 @@ function render() {
         <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
           <div class="flex items-center justify-between gap-2 mb-3">
             <h2 class="text-sm font-bold text-slate-800">지출 내역 (${state.expenses.length}건)</h2>
-            ${timeline.eligible ? `
+            ${expenseViews.length > 1 ? `
               <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs shrink-0">
-                <button type="button" onclick="setExpenseView('timeline')"
-                  class="px-2.5 py-1 font-semibold ${expenseView === 'timeline' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50'}">일자별</button>
-                <button type="button" onclick="setExpenseView('list')"
-                  class="px-2.5 py-1 font-semibold border-l border-slate-200 ${expenseView === 'list' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50'}">입력순</button>
+                ${expenseViews.map((v, i) => `
+                  <button type="button" onclick="setExpenseView('${v.id}')"
+                    class="px-2.5 py-1 font-semibold ${i > 0 ? 'border-l border-slate-200' : ''} ${expenseView === v.id ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50'}">${v.label}</button>
+                `).join('')}
               </div>
             ` : ''}
           </div>
           ${state.expenses.length === 0 ? `
             <p class="text-xs text-slate-400 text-center py-6">등록된 지출 내역이 없습니다.</p>
-          ` : expenseView === 'timeline' ? `
+          ` : expenseGroups ? `
             <div class="space-y-3">
-              ${timeline.groups.map(g => renderExpenseDayGroup(g, pMap)).join('')}
+              ${expenseGroups.map(g => renderExpenseGroup(g, pMap)).join('')}
             </div>
           ` : `
             <div class="space-y-2.5">
