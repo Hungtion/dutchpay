@@ -1785,6 +1785,34 @@ function confirmKakaoCopy() {
 // 정산 결과를 복사한 뒤 방마다 한 번만 묻고, 한 번 보낸 기기에는 다시 묻지 않는다.
 // 서버에 의견을 저장할 표가 준비돼 있을 때만 묻는다.
 // =========================================================================
+// 첫 화면의 누적 숫자 ("지금까지 정산방 N개, 지출 M건"). 서버가 show:false면 띄우지 않는다.
+let siteStats = null;
+
+async function loadSiteStats() {
+  try {
+    const res = await fetch('/api/stats');
+    const json = await res.json();
+    if (!json || !json.ok || !json.data) return;
+    siteStats = json.data;
+    // 첫 화면에 있을 때만 다시 그린다
+    if (!siteStats.show || state.roomId || state.isDemo) return;
+    // 다시 그려도 입력 중이던 방 이름·방 코드가 지워지지 않게 한다
+    const keep = ['newRoomTitle', 'joinRoomInput'].map(id => {
+      const el = document.getElementById(id);
+      return { id, value: el ? el.value : '', focused: el && document.activeElement === el };
+    });
+    render();
+    keep.forEach(k => {
+      const el = document.getElementById(k.id);
+      if (!el) return;
+      el.value = k.value;
+      if (k.focused) el.focus();
+    });
+  } catch (_) {
+    // 숫자를 못 받으면 그냥 띄우지 않는다
+  }
+}
+
 const FEEDBACK_API_URL = '/api/feedback';
 const FEEDBACK_STORE_KEY = 'nanu_feedback_v1';
 let feedbackReadyPromise = null;
@@ -2283,6 +2311,13 @@ function render() {
             👀 예시 정산방 체험하기 (제주 2박 3일)
           </button>
 
+          ${siteStats && siteStats.show ? `
+            <p class="mt-3 text-center text-[11px] text-slate-500">
+              지금까지 정산방 <b class="text-slate-700">${siteStats.rooms.toLocaleString('ko-KR')}개</b>,
+              지출 <b class="text-slate-700">${siteStats.expenses.toLocaleString('ko-KR')}건</b>이 NANU로 정리됐어요
+            </p>
+          ` : ''}
+
           <div class="my-6 flex items-center gap-3 text-xs text-slate-400">
             <div class="flex-1 h-px bg-slate-200"></div><span>또는</span><div class="flex-1 h-px bg-slate-200"></div>
           </div>
@@ -2677,6 +2712,7 @@ if (state.roomId) {
   trackPageView('home');
 }
 showFeedbackFooterLink();
+loadSiteStats();
 </script>
 </body>
 </html>
