@@ -1780,8 +1780,9 @@ function render() {
             <form onsubmit="handleSaveExpense(event)" class="space-y-4">
               <div>
                 <label class="block text-xs font-semibold text-slate-600 mb-1">항목명</label>
-                <input id="expTitle" type="text" value="${escapeHtml(state.form.title)}" placeholder="예: 숙소, 렌터카, 저녁 식사"
+                <input id="expTitle" type="text" value="${escapeHtml(state.form.title)}" placeholder="예: 12/18 20:23 저녁 식사"
                   class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <p class="text-[11px] text-slate-400 mt-1 break-keep">날짜를 앞에 적으면 일자별로 묶입니다 (시간은 선택)</p>
               </div>
 
               <div>
