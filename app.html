@@ -187,10 +187,15 @@ const state = {
   pinnedPayerId: '',
   expenseView: null,      // null이면 자동(일자별 보기가 가능하면 일자별), 'timeline' | 'payer' | 'list'
   collapsedGroups: {},
+  useDate: null,          // 새 지출에 날짜·시간을 붙일지. null이면 자동(날짜가 적힌 지출이 이미 있으면 켬)
+  lastDate: '',           // 직전에 입력한 날짜(YYYY-MM-DD). 다음 지출의 기본값으로 쓴다
   form: {
     title: '',
     payments: [{ participantId: '', amount: '' }],
-    splitTargets: []
+    splitTargets: [],
+    hasDate: false,
+    date: '',
+    time: ''
   }
 };
 
@@ -816,6 +821,8 @@ function leaveRoom(focusCreate = false) {
   state.pinnedPayerId = '';
   state.expenseView = null;
   state.collapsedGroups = {};
+  state.useDate = null;
+  state.lastDate = '';
   updateBrowserUrl('', false);
   render();
   trackPageView('home');
@@ -927,13 +934,47 @@ function resetExpenseForm() {
   state.form = {
     title: '',
     payments: [{ participantId: defaultPayerId, amount: '' }],
-    splitTargets: state.participants.map(p => p.id)
+    splitTargets: state.participants.map(p => p.id),
+    hasDate: state.useDate === null ? roomHasDatedExpenses() : state.useDate,
+    date: defaultFormDate(),
+    time: ''
   };
+}
+
+function roomHasDatedExpenses() {
+  return state.expenses.some(ex => parseExpenseDate(ex.title));
+}
+
+/** 새 지출의 기본 날짜: 직전에 입력한 날짜 → 마지막으로 날짜가 적힌 지출의 날짜 → 오늘 */
+function defaultFormDate() {
+  if (state.lastDate) return state.lastDate;
+  for (let i = state.expenses.length - 1; i >= 0; i--) {
+    const d = parseExpenseDate(state.expenses[i].title);
+    if (d) return toInputDate(d.month, d.day);
+  }
+  const now = new Date();
+  return toInputDate(now.getMonth() + 1, now.getDate());
+}
+
+function toggleExpenseDate(checked) {
+  syncFormFromDom();
+  state.form.hasDate = Boolean(checked);
+  if (state.form.hasDate && !state.form.date) state.form.date = defaultFormDate();
+  // 수정 중에 바꾼 것은 그 지출에만 적용하고, 새 지출을 쓰는 중이면 다음 지출에도 이어 간다
+  if (!state.editingExpenseId) state.useDate = state.form.hasDate;
+  render();
 }
 
 function syncFormFromDom() {
   const titleEl = document.getElementById('expTitle');
   if (titleEl) state.form.title = titleEl.value;
+
+  const hasDateEl = document.getElementById('expHasDate');
+  if (hasDateEl) state.form.hasDate = hasDateEl.checked;
+  const dateEl = document.getElementById('expDate');
+  if (dateEl) state.form.date = dateEl.value;
+  const timeEl = document.getElementById('expTime');
+  if (timeEl) state.form.time = timeEl.value;
 
   const payRows = document.querySelectorAll('[data-pay-idx]');
   if (payRows.length > 0) {
@@ -1008,9 +1049,10 @@ function startEditExpense(expId) {
   if (!exp) return;
   state.editingExpenseId = exp.id;
   state.form = {
-    title: exp.title,
     payments: exp.payments.map(p => ({ participantId: resolveId(p.participantId), amount: String(p.amount) })),
-    splitTargets: exp.splitTargets.map(id => resolveId(id))
+    splitTargets: exp.splitTargets.map(id => resolveId(id)),
+    // 항목명 앞의 날짜·시간은 입력칸으로 나눠 보여준다. 날짜가 없는 지출이면 체크가 꺼진 채로 열린다.
+    ...splitExpenseTitle(exp.title, defaultFormDate())
   };
   render();
   document.getElementById('expenseFormCard')?.scrollIntoView({ behavior: 'smooth' });
@@ -1021,8 +1063,8 @@ function handleSaveExpense(e) {
   e.preventDefault();
   syncFormFromDom();
 
-  const title = state.form.title.trim();
-  if (!title) return alert('지출 항목명을 입력해 주세요.');
+  if (!state.form.title.trim()) return alert('지출 항목명을 입력해 주세요.');
+  const title = composeExpenseTitle(state.form);
 
   const payments = [];
   for (const p of state.form.payments) {
@@ -1058,6 +1100,9 @@ function handleSaveExpense(e) {
     if (state.pinPayer && payments.length > 0) {
       state.pinnedPayerId = payments[0].participantId;
     }
+    // 방금 쓴 날짜를 다음 지출의 기본값으로 이어 간다 (항목명에 직접 적은 날짜도 포함)
+    const savedDate = parseExpenseDate(title);
+    if (savedDate) state.lastDate = toInputDate(savedDate.month, savedDate.day);
   }
 
   resetExpenseForm();
@@ -1369,6 +1414,48 @@ function parseExpenseDate(title) {
   return { month, day, hour, minute, rest: text.slice(m[0].length).trim() || text.trim() };
 }
 
+/**
+ * 날짜 입력칸(<input type="date">)은 연도가 꼭 있어야 하지만 저장하는 것은 월/일뿐이다.
+ * 그래서 연도는 올해로 채우되, 올해에 없는 날짜(2/29)면 윤년인 2024로 채운다.
+ */
+function toInputDate(month, day) {
+  const pad = n => String(n).padStart(2, '0');
+  const thisYear = new Date().getFullYear();
+  const probe = new Date(Date.UTC(thisYear, month - 1, day));
+  const year = probe.getUTCMonth() === month - 1 ? thisYear : 2024;
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+function fromInputDate(value) {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  return m ? { month: Number(m[1]), day: Number(m[2]) } : null;
+}
+
+/** 저장할 항목명. 날짜·시간 칸을 쓰면 "12/18 20:23 항목명" 형태로 앞에 붙인다. */
+function composeExpenseTitle(form) {
+  const title = String(form.title || '').trim();
+  if (!form.hasDate) return title;
+  // 항목명에 날짜를 직접 적었으면 그쪽을 그대로 따른다 (날짜가 두 번 붙는 것을 막는다)
+  if (parseExpenseDate(title)) return title;
+  const md = fromInputDate(form.date);
+  if (!md) return title;
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(form.time || '')) ? ` ${form.time}` : '';
+  return `${md.month}/${md.day}${time} ${title}`;
+}
+
+/** 저장된 항목명을 수정 폼용으로 나눈다. 날짜가 없으면 체크를 끄고 fallbackDate만 채워 둔다. */
+function splitExpenseTitle(title, fallbackDate) {
+  const d = parseExpenseDate(title);
+  if (!d) return { title: String(title || ''), hasDate: false, date: fallbackDate || '', time: '' };
+  const pad = n => String(n).padStart(2, '0');
+  return {
+    title: d.rest,
+    hasDate: true,
+    date: toInputDate(d.month, d.day),
+    time: d.hour === null ? '' : `${pad(d.hour)}:${pad(d.minute)}`
+  };
+}
+
 function buildExpenseTimeline(expenses) {
   const entries = (expenses || []).map((ex, idx) => ({
     ex,
@@ -1379,9 +1466,11 @@ function buildExpenseTimeline(expenses) {
   const dated = entries.filter(e => e.date);
   const undated = entries.filter(e => !e.date);
 
-  // 날짜가 적힌 항목이 2건 이상이고 전체의 절반 이상일 때만 일자별 보기를 제공한다
-  const eligible = dated.length >= 2 && dated.length * 2 >= entries.length;
-  if (!eligible) return { eligible: false, groups: [] };
+  // 날짜가 적힌 항목이 하나라도 있으면 일자별 보기를 쓸 수 있다.
+  // 다만 처음부터 일자별로 여는 것은 2건 이상이면서 전체의 절반 이상일 때뿐이다
+  // ("1/2 치킨" 같은 제목 하나 때문에 화면이 바뀌지 않도록).
+  if (dated.length === 0) return { eligible: false, preferred: false, groups: [] };
+  const preferred = dated.length >= 2 && dated.length * 2 >= entries.length;
 
   // 12월에서 1월로 넘어가는 일정은 1월을 다음 해로 본다
   const months = dated.map(e => e.date.month);
@@ -1432,7 +1521,7 @@ function buildExpenseTimeline(expenses) {
     });
   }
 
-  return { eligible: true, groups };
+  return { eligible: true, preferred, groups };
 }
 
 /**
@@ -1712,15 +1801,16 @@ function render() {
   const pMap = Object.fromEntries(state.participants.map(p => [p.id, p.name]));
   const timeline = buildExpenseTimeline(state.expenses);
   const payerGroups = buildPayerGroups(state.expenses, state.participants);
+  // 쓸 수 없는 보기는 숨기지 않고 비활성화해서, 왜 안 되는지 알 수 있게 한다
   const expenseViews = [
-    { id: 'list', label: '입력순' },
-    ...(timeline.eligible ? [{ id: 'timeline', label: '일자별' }] : []),
-    ...(payerGroups.eligible ? [{ id: 'payer', label: '결제자별' }] : [])
+    { id: 'list', label: '입력순', enabled: true, why: '' },
+    { id: 'payer', label: '결제자별', enabled: payerGroups.eligible, why: '결제한 사람이 2명 이상이면 볼 수 있습니다' },
+    { id: 'timeline', label: '일자별', enabled: timeline.eligible, why: '날짜를 적은 지출이 있으면 볼 수 있습니다' }
   ];
   // 고른 보기를 더는 쓸 수 없게 되면(예: 결제자가 1명으로 줄어듦) 기본 보기로 돌아간다
-  const expenseView = expenseViews.some(v => v.id === state.expenseView)
+  const expenseView = expenseViews.some(v => v.enabled && v.id === state.expenseView)
     ? state.expenseView
-    : (timeline.eligible ? 'timeline' : 'list');
+    : (timeline.preferred ? 'timeline' : 'list');
   const expenseGroups = expenseView === 'timeline' ? timeline.groups : expenseView === 'payer' ? payerGroups.groups : null;
 
   root.innerHTML = `
@@ -1813,10 +1903,25 @@ function render() {
           ` : `
             <form onsubmit="handleSaveExpense(event)" class="space-y-4">
               <div>
-                <label class="block text-xs font-semibold text-slate-600 mb-1">항목명</label>
-                <input id="expTitle" type="text" value="${escapeHtml(state.form.title)}" placeholder="예: 12/18 20:23 저녁 식사"
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label for="expTitle" class="text-xs font-semibold text-slate-600">항목명</label>
+                  <label class="inline-flex items-center gap-1 text-xs text-slate-600 cursor-pointer select-none">
+                    <input id="expHasDate" type="checkbox" ${state.form.hasDate ? 'checked' : ''}
+                      onchange="toggleExpenseDate(this.checked)" class="accent-indigo-600" />
+                    <span>📅 날짜·시간</span>
+                  </label>
+                </div>
+                <input id="expTitle" type="text" value="${escapeHtml(state.form.title)}" placeholder="예: 숙소, 렌터카, 저녁 식사"
                   class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                <p class="text-[11px] text-slate-400 mt-1 break-keep">날짜를 앞에 적으면 일자별로 묶입니다 (시간은 선택)</p>
+                ${state.form.hasDate ? `
+                  <div class="flex gap-2 mt-2">
+                    <input id="expDate" type="date" value="${escapeHtml(state.form.date)}" aria-label="날짜"
+                      class="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    <input id="expTime" type="time" value="${escapeHtml(state.form.time)}" aria-label="시간 (선택)"
+                      class="w-32 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-1 break-keep">연도는 저장되지 않습니다. 시간은 비워 둬도 됩니다.</p>
+                ` : ''}
               </div>
 
               <div>
@@ -1942,11 +2047,11 @@ function render() {
         <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
           <div class="flex items-center justify-between gap-2 mb-3">
             <h2 class="text-sm font-bold text-slate-800">지출 내역 (${state.expenses.length}건)</h2>
-            ${expenseViews.length > 1 ? `
+            ${state.expenses.length > 0 ? `
               <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs shrink-0">
                 ${expenseViews.map((v, i) => `
-                  <button type="button" onclick="setExpenseView('${v.id}')"
-                    class="px-2.5 py-1 font-semibold ${i > 0 ? 'border-l border-slate-200' : ''} ${expenseView === v.id ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50'}">${v.label}</button>
+                  <button type="button" onclick="setExpenseView('${v.id}')" ${v.enabled ? '' : `disabled title="${v.why}"`}
+                    class="px-2.5 py-1 font-semibold ${i > 0 ? 'border-l border-slate-200' : ''} ${!v.enabled ? 'bg-slate-50 text-slate-300 cursor-not-allowed' : expenseView === v.id ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50'}">${v.label}</button>
                 `).join('')}
               </div>
             ` : ''}
