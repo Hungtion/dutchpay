@@ -182,8 +182,8 @@ async function geminiFetch(path, init = {}, timeoutMs = 45000) {
   }
 }
 
-async function readReceiptGemini(imageBase64, mediaType) {
-  const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+async function readReceiptGemini(imageBase64, mediaType, modelOverride) {
+  const model = modelOverride || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const json = await geminiFetch(`models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     body: JSON.stringify({
@@ -288,7 +288,7 @@ module.exports = async (req, res) => {
     if (payload.action === 'probe' && process.env.VERCEL_ENV === 'preview' && receiptProvider()) {
       const started = Date.now();
       try {
-        const read = await readReceipt(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'));
+        const read = payload.model ? await readReceiptGemini(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'), String(payload.model)) : await readReceipt(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'));
         return sendJson(res, 200, { ok: true, data: { provider: receiptProvider(), ms: Date.now() - started, read, title: read && !read.refused ? buildTitle(read) : null } });
       } catch (err) {
         return sendJson(res, 200, { ok: false, error: `${err.kind}: ${err.status}: ${err.message}` });
