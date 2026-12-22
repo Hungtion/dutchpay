@@ -78,7 +78,7 @@ async function countReceiptsToday(roomId) {
 }
 
 async function receiptStatus(roomId) {
-  const enabled = Boolean(process.env.ANTHROPIC_API_KEY);
+  const enabled = Boolean(receiptProvider());
   if (!enabled) return { enabled, limit: DAILY_LIMIT_PER_ROOM, left: 0 };
   const used = await countReceiptsToday(roomId);
   return { enabled, limit: DAILY_LIMIT_PER_ROOM, left: Math.max(0, DAILY_LIMIT_PER_ROOM - used) };
@@ -109,7 +109,127 @@ function buildTitle(read) {
   return `${prefix}${store}${items ? ` - ${items}` : ''}`;
 }
 
+/**
+ * 어느 AI로 읽을지. RECEIPT_PROVIDER로 직접 고를 수 있고, 없으면 키가 있는 쪽을 쓴다(Gemini 우선).
+ * 키가 하나도 없으면 null → 영수증 기능을 숨긴다.
+ */
+function receiptProvider() {
+  const forced = String(process.env.RECEIPT_PROVIDER || '').trim().toLowerCase();
+  if (forced === 'gemini' && process.env.GEMINI_API_KEY) return 'gemini';
+  if (forced === 'claude' && process.env.ANTHROPIC_API_KEY) return 'claude';
+  if (process.env.GEMINI_API_KEY) return 'gemini';
+  if (process.env.ANTHROPIC_API_KEY) return 'claude';
+  return null;
+}
+
+/** AI 호출 실패를 화면 문구로 나누기 위한 오류. kind: 'busy' | 'quota' | 'other' */
+class ReadError extends Error {
+  constructor(kind, message, status) {
+    super(message);
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+// Gemini의 응답 형식 지정은 OpenAPI 방식(대문자 타입)을 쓴다
+const GEMINI_RECEIPT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    is_receipt: { type: 'BOOLEAN' },
+    currency: { type: 'STRING' },
+    total: { type: 'INTEGER' },
+    store: { type: 'STRING' },
+    items: { type: 'STRING' },
+    date: { type: 'STRING' },
+    time: { type: 'STRING' }
+  },
+  required: RECEIPT_SCHEMA.required,
+  propertyOrdering: RECEIPT_SCHEMA.required
+};
+
+async function geminiFetch(path, init = {}, timeoutMs = 45000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${GEMINI_API_BASE}/${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+      signal: controller.signal
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch (_) {
+      json = null;
+    }
+    if (!res.ok) {
+      const msg = (json && json.error && json.error.message) || `Gemini 오류 (${res.status})`;
+      const kind = res.status === 429 ? (/quota|billing|exceeded/i.test(msg) ? 'quota' : 'busy')
+        : res.status === 400 || res.status === 403 ? 'quota'
+          : res.status >= 500 ? 'busy' : 'other';
+      throw new ReadError(kind, msg, res.status);
+    }
+    return json;
+  } catch (err) {
+    if (err instanceof ReadError) throw err;
+    throw new ReadError('other', err && err.name === 'AbortError' ? 'Gemini 응답 시간 초과' : String(err && err.message), 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readReceiptGemini(imageBase64, mediaType, modelOverride) {
+  const model = modelOverride || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const json = await geminiFetch(`models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents: [{
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: mediaType, data: imageBase64 } },
+          { text: 'Read this purchase.' }
+        ]
+      }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: GEMINI_RECEIPT_SCHEMA,
+        temperature: 0,
+        maxOutputTokens: 4000
+      }
+    })
+  });
+  if (json && json.promptFeedback && json.promptFeedback.blockReason) return { refused: true };
+  const candidate = json && Array.isArray(json.candidates) ? json.candidates[0] : null;
+  if (!candidate) return { refused: true };
+  const parts = (candidate.content && Array.isArray(candidate.content.parts)) ? candidate.content.parts : [];
+  const text = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('');
+  if (!text) return candidate.finishReason && candidate.finishReason !== 'STOP' ? { refused: true } : null;
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function readReceipt(imageBase64, mediaType) {
+  if (receiptProvider() === 'gemini') return readReceiptGemini(imageBase64, mediaType);
+  try {
+    return await readReceiptClaude(imageBase64, mediaType);
+  } catch (err) {
+    if (err instanceof Anthropic.RateLimitError) throw new ReadError('busy', err.message, 429);
+    if (err instanceof Anthropic.APIError && (err.status === 400 || err.status === 402 || err.status === 403)) {
+      throw new ReadError('quota', err.message, err.status);
+    }
+    throw new ReadError('other', err && err.message, err && err.status);
+  }
+}
+
+async function readReceiptClaude(imageBase64, mediaType) {
   const client = new Anthropic.Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 45000 });
   const model = process.env.RECEIPT_MODEL || DEFAULT_MODEL;
   const request = {
@@ -156,7 +276,26 @@ module.exports = async (req, res) => {
       return sendJson(res, 200, { ok: true, data: await receiptStatus(roomId) });
     }
 
-    if (!process.env.ANTHROPIC_API_KEY) {
+    // 임시: 시험 서버에서 이 키로 쓸 수 있는 Gemini 모델 이름을 확인한다 (운영 배포 전에 지운다)
+    if (payload.action === 'models' && process.env.VERCEL_ENV === 'preview' && process.env.GEMINI_API_KEY) {
+      const list = await geminiFetch('models?pageSize=200', { method: 'GET' }, 15000);
+      const names = ((list && list.models) || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => m.name.replace(/^models\//, ''));
+      return sendJson(res, 200, { ok: true, data: { names } });
+    }
+    // 임시: 시험 서버에서 저장 없이 읽기만 해 본다 (운영 배포 전에 지운다)
+    if (payload.action === 'probe' && process.env.VERCEL_ENV === 'preview' && receiptProvider()) {
+      const started = Date.now();
+      try {
+        const read = payload.model ? await readReceiptGemini(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'), String(payload.model)) : await readReceipt(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'));
+        return sendJson(res, 200, { ok: true, data: { provider: receiptProvider(), ms: Date.now() - started, read, title: read && !read.refused ? buildTitle(read) : null } });
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, error: `${err.kind}: ${err.status}: ${err.message}` });
+      }
+    }
+
+    if (!receiptProvider()) {
       return sendJson(res, 503, { ok: false, error: '영수증 기능이 아직 준비되지 않았습니다.' });
     }
 
@@ -196,11 +335,11 @@ module.exports = async (req, res) => {
     try {
       read = await readReceipt(image, mediaType);
     } catch (err) {
-      console.error('receipt read error:', err && err.status, err && err.message);
-      if (err instanceof Anthropic.RateLimitError) {
+      console.error('receipt read error:', receiptProvider(), err && err.kind, err && err.status, err && err.message);
+      if (err.kind === 'busy') {
         return sendJson(res, 503, { ok: false, error: '지금은 영수증을 읽을 수 없습니다. 잠시 뒤 다시 시도해 주세요.' });
       }
-      if (err instanceof Anthropic.APIError && (err.status === 400 || err.status === 402 || err.status === 403)) {
+      if (err.kind === 'quota') {
         // 월 사용 한도에 닿았거나 사진을 처리하지 못한 경우
         return sendJson(res, 503, { ok: false, error: '이번 달 영수증 기능 사용량을 모두 썼거나 사진을 처리하지 못했습니다. 직접 입력해 주세요.' });
       }
