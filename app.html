@@ -1423,7 +1423,7 @@ function parseExpenseDate(title) {
     if (hour > 23 || minute > 59) return null;
   }
 
-  return { month, day, hour, minute, rest: text.slice(m[0].length).trim() || text.trim() };
+  return { month, day, hour, minute, prefix: m[0].trim(), rest: text.slice(m[0].length).trim() || text.trim() };
 }
 
 /**
@@ -1478,8 +1478,12 @@ function composeExpenseTitle(form) {
   if (parseExpenseDate(title)) return title;
   const md = fromInputDate(form.date);
   if (!md) return title;
-  const time = normalizeTime(form.time);
-  return `${md.month}/${md.day}${time ? ` ${time}` : ''} ${title}`;
+  const time = normalizeTime(form.time) || '';
+  // 수정하면서 날짜·시간을 건드리지 않았으면 원래 적혀 있던 표기("12/3", "12/03" 등)를 그대로 둔다
+  const kept = form.keepPrefix;
+  if (kept && kept.date === form.date && kept.time === time) return `${kept.text} ${title}`;
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(md.month)}/${pad(md.day)}${time ? ` ${time}` : ''} ${title}`;
 }
 
 /** 저장된 항목명을 수정 폼용으로 나눈다. 날짜가 없으면 체크를 끄고 fallbackDate만 채워 둔다. */
@@ -1487,11 +1491,14 @@ function splitExpenseTitle(title, fallbackDate) {
   const d = parseExpenseDate(title);
   if (!d) return { title: String(title || ''), hasDate: false, date: fallbackDate || '', time: '' };
   const pad = n => String(n).padStart(2, '0');
+  const date = toInputDate(d.month, d.day);
+  const time = d.hour === null ? '' : `${pad(d.hour)}:${pad(d.minute)}`;
   return {
     title: d.rest,
     hasDate: true,
-    date: toInputDate(d.month, d.day),
-    time: d.hour === null ? '' : `${pad(d.hour)}:${pad(d.minute)}`
+    date,
+    time,
+    keepPrefix: { date, time, text: d.prefix }
   };
 }
 
@@ -1538,13 +1545,33 @@ function buildExpenseTimeline(expenses) {
   });
 
   const dayKeys = [...byDay.keys()].sort((a, b) => a - b);
+
+  // "N일차"는 지출이 이어진 본 일정에만 붙인다. 몇 주 전에 결제한 항공권·숙소 날짜까지 1일차로 세면
+  // 여행 첫날이 16일차가 되어 버리기 때문이다. 하루 건너뛴 날(지출 없는 날 1일)까지는 이어진 것으로 본다.
+  const runs = [];
+  dayKeys.forEach(ts => {
+    const last = runs[runs.length - 1];
+    if (last && ts - last.end <= 2 * DAY_MS) {
+      last.end = ts;
+      last.days += 1;
+      last.count += byDay.get(ts).length;
+    } else {
+      runs.push({ start: ts, end: ts, days: 1, count: byDay.get(ts).length });
+    }
+  });
+  // 지출이 가장 많은 구간이 본 일정이다. 하루짜리 모임에는 "1일차"를 붙이지 않는다.
+  const mainRun = runs.reduce((best, r) => (!best || r.count > best.count ? r : best), null);
+  const dayNumberOf = ts => (mainRun && mainRun.days >= 2 && ts >= mainRun.start && ts <= mainRun.end
+    ? Math.round((ts - mainRun.start) / DAY_MS) + 1
+    : null);
+
   const groups = dayKeys.map(ts => {
     const items = byDay.get(ts).sort((a, b) => a.sortKey - b.sortKey || a.idx - b.idx);
     const dt = new Date(ts);
     return {
       key: `d${ts}`,
-      heading: `${Math.round((ts - dayKeys[0]) / DAY_MS) + 1}일차`,
-      label: `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`,
+      heading: `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`,
+      label: dayNumberOf(ts) === null ? '' : `${dayNumberOf(ts)}일차`,
       items,
       total: items.reduce((s, e) => s + e.total, 0)
     };
