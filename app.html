@@ -1109,15 +1109,6 @@ function handleDeleteExpense(expId) {
   });
 }
 
-function applyRoomData(res) {
-  state.participants = res.participants || [];
-  state.expenses = res.expenses || [];
-  state.syncedAt = res.syncedAt;
-  state.pinnedPayerId = state.participants[0] ? state.participants[0].id : '';
-  resetExpenseForm();
-  render();
-}
-
 // =========================================================================
 // 6. 편의 기능 (카카오톡 복사 모달)
 // =========================================================================

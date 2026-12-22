@@ -244,48 +244,6 @@ module.exports = async (req, res) => {
       return sendJson(res, 200, { ok: true, data: { deletedId: expenseId } });
     }
 
-    if (action === 'replaceRoomData') {
-      const nextPayload = payload.payload || {};
-      const nextParticipants = Array.isArray(nextPayload.participants) ? nextPayload.participants : [];
-      const nextExpenses = Array.isArray(nextPayload.expenses) ? nextPayload.expenses : [];
-
-      await sbRequest(`expenses?room_id=eq.${encodeURIComponent(roomId)}`, { method: 'DELETE' });
-      await sbRequest(`participants?room_id=eq.${encodeURIComponent(roomId)}`, { method: 'DELETE' });
-
-      if (nextParticipants.length > 0) {
-        await sbRequest('participants', {
-          method: 'POST',
-          body: nextParticipants.map((p, idx) => ({
-            id: String(p.id || generateEntityId('p')),
-            room_id: roomId,
-            name: String(p.name || ''),
-            sort_order: idx + 1
-          }))
-        });
-      }
-
-      if (nextExpenses.length > 0) {
-        await sbRequest('expenses', {
-          method: 'POST',
-          body: nextExpenses.map(ex => ({
-            id: String(ex.id || generateEntityId('e')),
-            room_id: roomId,
-            title: String(ex.title || ''),
-            payments: Array.isArray(ex.payments) ? ex.payments : [],
-            split_targets: Array.isArray(ex.splitTargets) ? ex.splitTargets : []
-          }))
-        });
-      }
-
-      return sendJson(res, 200, {
-        ok: true,
-        data: {
-          participants: await fetchParticipants(roomId),
-          expenses: await fetchExpenses(roomId)
-        }
-      });
-    }
-
     return sendJson(res, 400, { ok: false, error: `지원하지 않는 action입니다: ${action}` });
   } catch (err) {
     console.error('API room error:', err);
