@@ -83,9 +83,10 @@
   <!-- 메인 컨테이너 -->
   <main id="app" class="max-w-5xl w-full mx-auto px-4 py-6 flex-1">
     <section class="max-w-lg mx-auto mt-6 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-3">
-      <h1 class="text-xl font-bold text-slate-900">NANU — 로그인 없는 모임 정산·여행 경비 더치페이 계산기</h1>
+      <p class="text-xs font-semibold text-[#3182f6]">NANU · 로그인 없는 모임 정산·여행 경비 더치페이 계산기</p>
+      <h1 class="text-2xl font-extrabold text-slate-900">여행 정산, 링크 하나로 끝</h1>
       <p class="text-sm text-slate-600 leading-relaxed">
-        회원가입이나 앱 설치 없이 링크 하나로 친구들과 지출을 함께 입력하고, 복수 결제·일부 참여 1/N·1원 단위 오차 없는 최소 송금 가이드까지 한 번에 정리하세요.
+        각자 쓴 돈만 적으면, 누가 누구에게 얼마 보낼지 바로 나와요. 회원가입이나 앱 설치 없이 링크 하나로 친구들과 지출을 함께 입력하고, 복수 결제·일부 참여 1/N·1원 단위 오차 없는 최소 송금 가이드까지 한 번에 정리하세요.
       </p>
       <ul class="text-xs text-slate-500 list-disc pl-5 space-y-1">
         <li>여행 경비, 회식비, 동호회 모임 비용을 링크 하나로 공동 입력</li>
@@ -101,6 +102,7 @@
       입력하신 모임명, 참여자 이름, 지출 내역은 정산 기능 제공을 위해 서버에 저장되며, 공유 링크를 아는 누구나 조회·수정할 수 있습니다.<br class="hidden sm:inline" />
       별명 사용을 권장하며, 복사 시 입력하는 계좌번호는 서버로 전송되지 않고 선택 시에만 현재 기기 브라우저에 보관됩니다.
     </p>
+    <p class="mt-2 text-[11px] text-slate-500">혼자 만들고 있는 무료 서비스예요. 불편한 점을 알려 주시면 바로 고칠게요.</p>
     <button id="footerFeedbackLink" type="button" onclick="openFeedbackModal('footer')"
       class="hidden mt-2 text-[11px] font-semibold text-indigo-500 hover:text-indigo-700 hover:underline">
       💬 개선 의견·사용후기 보내기
@@ -2296,20 +2298,34 @@ function render() {
 
         <!-- 하단 방 생성 / 입장 영역 -->
         <div class="p-6">
-          <form onsubmit="handleCreateRoom(event)" class="space-y-3">
-            <label class="block text-xs font-semibold text-slate-600">새 정산방 만들기</label>
+          <!-- 첫 화면 문구: 3초 안에 "뭘 하는 서비스인지, 뭘 누르면 되는지" 보이게 -->
+          <div class="mb-5">
+            <p class="text-[11px] font-semibold text-[#3182f6]">NANU · 로그인 없는 모임·여행 정산</p>
+            <h1 class="mt-1 text-2xl font-extrabold text-slate-900 tracking-tight break-keep">여행 정산, 링크 하나로 끝</h1>
+            <p class="mt-1.5 text-sm text-slate-600 leading-relaxed break-keep">각자 쓴 돈만 적으면, 누가 누구에게 얼마 보낼지 바로 나와요.</p>
+          </div>
+
+          <form onsubmit="handleCreateRoom(event)" class="space-y-2.5">
+            <label for="newRoomTitle" class="block text-xs font-semibold text-slate-600">모임 이름 <span class="font-normal text-slate-400">(비워 두면 날짜로 만들어져요)</span></label>
             <input id="newRoomTitle" type="text" placeholder="예: 12월 제주도 여행, 연말 송년회"
               class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#3182f6]" />
             <button type="submit"
-              class="w-full py-2.5 bg-[#3182f6] hover:bg-[#1b64da] text-white font-semibold rounded-xl text-sm transition">
-              새 정산방 생성하기
+              class="w-full py-3 bg-[#3182f6] hover:bg-[#1b64da] text-white font-bold rounded-xl text-sm transition">
+              정산방 만들기
             </button>
           </form>
 
           <button type="button" onclick="enterDemoRoom()"
             class="mt-2.5 w-full py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold rounded-xl text-sm transition">
-            👀 예시 정산방 체험하기 (제주 2박 3일)
+            👀 예시로 먼저 보기 <span class="font-normal text-indigo-500">(제주 2박 3일)</span>
           </button>
+
+          <div class="mt-4 flex flex-wrap justify-center gap-x-1.5 gap-y-1 text-[11px] sm:text-xs font-semibold text-slate-700 whitespace-nowrap">
+            <span>⚡ 가입 없이 바로</span><span class="text-slate-300">·</span>
+            <span>👥 다 같이 입력</span><span class="text-slate-300">·</span>
+            <span>💸 송금은 최소로</span>
+          </div>
+          <p class="mt-2 text-center text-[11px] text-slate-400 break-keep">🔒 공유 링크를 아는 사람만 보고 고칠 수 있어요. 계좌번호는 서버에 저장하지 않아요.</p>
 
           ${siteStats && siteStats.show ? `
             <p class="mt-3 text-center text-[11px] text-slate-500">
@@ -2357,19 +2373,23 @@ function render() {
 
       <section class="max-w-lg mx-auto mt-5 space-y-4">
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
-          <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">NANU, 이런 점이 편해요</h2>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">이런 것도 돼요</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
-              <div class="font-bold text-slate-800 mb-1">⚡ 로그인·설치 0초</div>
-              <p class="text-slate-500 leading-relaxed">링크 하나로 친구들과 바로 들어와 함께 지출을 기록해요.</p>
+              <div class="font-bold text-slate-800 mb-1">🏨 여럿이 나눠 낸 지출</div>
+              <p class="text-slate-500 leading-relaxed break-keep">숙소비를 두 사람이 나눠 결제했어도 한 항목으로 적을 수 있어요.</p>
             </div>
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
-              <div class="font-bold text-slate-800 mb-1">👥 복수 결제·일부 참여</div>
-              <p class="text-slate-500 leading-relaxed">숙소를 나눠 내거나 2차만 빠진 인원도 정확히 1/N 계산해요.</p>
+              <div class="font-bold text-slate-800 mb-1">🍻 일부만 참여한 지출</div>
+              <p class="text-slate-500 leading-relaxed break-keep">2차에 빠진 사람은 빼고, 참여한 사람끼리만 1원 오차 없이 나눠요.</p>
             </div>
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
-              <div class="font-bold text-slate-800 mb-1">💸 최소 송금 가이드</div>
-              <p class="text-slate-500 leading-relaxed">1원 오차 없이 누가 누구에게 얼마를 보낼지 딱 정리해 줘요.</p>
+              <div class="font-bold text-slate-800 mb-1">📅 일자별·결제자별 보기</div>
+              <p class="text-slate-500 leading-relaxed break-keep">여행 며칠째에 누가 얼마 썼는지 한눈에 확인해요.</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <div class="font-bold text-slate-800 mb-1">💬 카톡에 바로 붙여 넣기</div>
+              <p class="text-slate-500 leading-relaxed break-keep">누가 누구에게 얼마 보낼지 정리된 글을 복사해 단톡방에 올리면 끝.</p>
             </div>
           </div>
         </div>
