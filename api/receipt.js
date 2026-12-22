@@ -77,8 +77,16 @@ async function countReceiptsToday(roomId) {
   return Array.isArray(rows) ? rows.length : 0;
 }
 
+/**
+ * 영수증 기능을 열어 둘지. 지금은 "준비 중"으로 닫아 두었고,
+ * Vercel 환경변수 RECEIPT_OPEN=1 을 넣고 다시 배포하면 열린다 (코드 수정 불필요).
+ */
+function receiptOpen() {
+  return process.env.RECEIPT_OPEN === '1' && Boolean(receiptProvider());
+}
+
 async function receiptStatus(roomId) {
-  const enabled = Boolean(receiptProvider());
+  const enabled = receiptOpen();
   if (!enabled) return { enabled, limit: DAILY_LIMIT_PER_ROOM, left: 0 };
   const used = await countReceiptsToday(roomId);
   return { enabled, limit: DAILY_LIMIT_PER_ROOM, left: Math.max(0, DAILY_LIMIT_PER_ROOM - used) };
@@ -277,8 +285,8 @@ module.exports = async (req, res) => {
       return sendJson(res, 200, { ok: true, data: await receiptStatus(roomId) });
     }
 
-    if (!receiptProvider()) {
-      return sendJson(res, 503, { ok: false, error: '영수증 기능이 아직 준비되지 않았습니다.' });
+    if (!receiptOpen()) {
+      return sendJson(res, 503, { ok: false, error: '영수증 자동 입력은 준비 중입니다.' });
     }
 
     const image = String(payload.image || '');
