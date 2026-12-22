@@ -3,6 +3,9 @@
   "functions": {
     "api/index.js": {
       "includeFiles": "app.html"
+    },
+    "api/receipt.js": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
