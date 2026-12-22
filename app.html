@@ -187,7 +187,7 @@ const state = {
   pinnedPayerId: '',
   expenseView: null,      // null이면 자동(일자별 보기가 가능하면 일자별), 'timeline' | 'payer' | 'list'
   collapsedGroups: {},
-  useDate: null,          // 새 지출에 날짜·시간을 붙일지. null이면 자동(날짜가 적힌 지출이 이미 있으면 켬)
+  useDate: false,         // 새 지출에 날짜·시간을 붙일지. 기본은 꺼짐이고, 한 번 켜면 방을 나갈 때까지 유지한다
   lastDate: '',           // 직전에 입력한 날짜(YYYY-MM-DD). 다음 지출의 기본값으로 쓴다
   form: {
     title: '',
@@ -821,7 +821,7 @@ function leaveRoom(focusCreate = false) {
   state.pinnedPayerId = '';
   state.expenseView = null;
   state.collapsedGroups = {};
-  state.useDate = null;
+  state.useDate = false;
   state.lastDate = '';
   updateBrowserUrl('', false);
   render();
@@ -935,14 +935,10 @@ function resetExpenseForm() {
     title: '',
     payments: [{ participantId: defaultPayerId, amount: '' }],
     splitTargets: state.participants.map(p => p.id),
-    hasDate: state.useDate === null ? roomHasDatedExpenses() : state.useDate,
+    hasDate: state.useDate,
     date: defaultFormDate(),
     time: ''
   };
-}
-
-function roomHasDatedExpenses() {
-  return state.expenses.some(ex => parseExpenseDate(ex.title));
 }
 
 /** 새 지출의 기본 날짜: 직전에 입력한 날짜 → 마지막으로 날짜가 적힌 지출의 날짜 → 오늘 */
