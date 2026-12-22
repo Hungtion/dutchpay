@@ -773,7 +773,10 @@ function handleCopyShareLink() {
 // =========================================================================
 async function handleCreateRoom(e) {
   e.preventDefault();
-  const title = document.getElementById('newRoomTitle').value.trim() || '새 모임 정산';
+  const today = new Date();
+  // 이름을 비워 두면 만든 날짜를 붙여, 방이 여러 개여도 구분되게 한다
+  const title = document.getElementById('newRoomTitle').value.trim()
+    || `새 모임 정산 (${today.getMonth() + 1}/${today.getDate()})`;
   showLoading('새 정산방을 만드는 중...');
   try {
     const res = await callApi('createRoom', { title });
@@ -788,6 +791,7 @@ async function handleCreateRoom(e) {
     updateBrowserUrl(state.roomId, false);
     resetExpenseForm();
     render();
+    refreshReceiptStatus();
     trackPageView('room');
     trackEvent('room_created');
     showToast('정산방이 생성되었습니다! 링크를 공유해 보세요.');
