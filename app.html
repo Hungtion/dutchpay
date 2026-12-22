@@ -956,6 +956,19 @@ function defaultFormDate() {
   return toInputDate(now.getMonth() + 1, now.getDate());
 }
 
+/** 시간 칸: 숫자와 콜론만 받고, 숫자 4개를 이어 치면 "2023" → "20:23"으로 바꿔 준다. */
+function handleTimeInput(input) {
+  let v = input.value.replace(/[^0-9:]/g, '');
+  if (/^\d{4}$/.test(v)) v = `${v.slice(0, 2)}:${v.slice(2)}`;
+  input.value = v.slice(0, 5);
+}
+
+/** 시간 칸을 벗어날 때 "9:5", "905" 같은 값을 "09:05"로 다듬는다. 해석할 수 없는 값은 저장할 때 알린다. */
+function handleTimeBlur(input) {
+  const normalized = normalizeTime(input.value);
+  if (normalized !== null) input.value = normalized;
+}
+
 function toggleExpenseDate(checked) {
   syncFormFromDom();
   state.form.hasDate = Boolean(checked);
@@ -1064,6 +1077,9 @@ function handleSaveExpense(e) {
   syncFormFromDom();
 
   if (!state.form.title.trim()) return alert('지출 항목명을 입력해 주세요.');
+  if (state.form.hasDate && normalizeTime(state.form.time) === null) {
+    return alert('시간은 20:23처럼 24시간제로 입력해 주세요. (비워 둬도 됩니다)');
+  }
   const title = composeExpenseTitle(state.form);
 
   const payments = [];
@@ -1431,6 +1447,33 @@ function fromInputDate(value) {
   return m ? { month: Number(m[1]), day: Number(m[2]) } : null;
 }
 
+/**
+ * 시간 입력을 24시간제 "HH:MM"으로 맞춘다. 기기 설정에 따라 오전/오후로 바뀌는
+ * <input type="time"> 대신 일반 입력칸을 쓰기 때문에 여기서 직접 해석한다.
+ * "20:23", "2023", "9:05", "905", "9"(= 09:00)를 받는다. 빈 값은 '', 해석할 수 없으면 null.
+ */
+function normalizeTime(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  let hour;
+  let minute;
+  const withColon = /^(\d{1,2}):(\d{1,2})$/.exec(text);
+  if (withColon) {
+    hour = Number(withColon[1]);
+    minute = Number(withColon[2]);
+  } else if (/^\d{1,2}$/.test(text)) {
+    hour = Number(text);
+    minute = 0;
+  } else if (/^\d{3,4}$/.test(text)) {
+    hour = Number(text.slice(0, -2));
+    minute = Number(text.slice(-2));
+  } else {
+    return null;
+  }
+  if (hour > 23 || minute > 59) return null;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 /** 저장할 항목명. 날짜·시간 칸을 쓰면 "12/18 20:23 항목명" 형태로 앞에 붙인다. */
 function composeExpenseTitle(form) {
   const title = String(form.title || '').trim();
@@ -1439,8 +1482,8 @@ function composeExpenseTitle(form) {
   if (parseExpenseDate(title)) return title;
   const md = fromInputDate(form.date);
   if (!md) return title;
-  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(form.time || '')) ? ` ${form.time}` : '';
-  return `${md.month}/${md.day}${time} ${title}`;
+  const time = normalizeTime(form.time);
+  return `${md.month}/${md.day}${time ? ` ${time}` : ''} ${title}`;
 }
 
 /** 저장된 항목명을 수정 폼용으로 나눈다. 날짜가 없으면 체크를 끄고 fallbackDate만 채워 둔다. */
@@ -1917,10 +1960,12 @@ function render() {
                   <div class="flex gap-2 mt-2">
                     <input id="expDate" type="date" value="${escapeHtml(state.form.date)}" aria-label="날짜"
                       class="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                    <input id="expTime" type="time" value="${escapeHtml(state.form.time)}" aria-label="시간 (선택)"
-                      class="w-32 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    <input id="expTime" type="text" inputmode="numeric" maxlength="5" autocomplete="off"
+                      value="${escapeHtml(state.form.time)}" placeholder="예: 20:23" aria-label="시간 (24시간제, 선택)"
+                      oninput="handleTimeInput(this)" onblur="handleTimeBlur(this)"
+                      class="w-28 px-2.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                   </div>
-                  <p class="text-[11px] text-slate-400 mt-1 break-keep">연도는 저장되지 않습니다. 시간은 비워 둬도 됩니다.</p>
+                  <p class="text-[11px] text-slate-400 mt-1 break-keep">시간은 24시간제로 적고, 비워 둬도 됩니다. 연도는 저장되지 않습니다.</p>
                 ` : ''}
               </div>
 
