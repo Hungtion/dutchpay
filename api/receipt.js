@@ -131,7 +131,8 @@ class ReadError extends Error {
   }
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+// 시험 영수증 4종에서 상위 모델과 같은 결과를 약 1초 만에 낸, 가장 저렴한 계열의 고정 버전
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 // Gemini의 응답 형식 지정은 OpenAPI 방식(대문자 타입)을 쓴다
@@ -182,8 +183,8 @@ async function geminiFetch(path, init = {}, timeoutMs = 45000) {
   }
 }
 
-async function readReceiptGemini(imageBase64, mediaType, modelOverride) {
-  const model = modelOverride || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+async function readReceiptGemini(imageBase64, mediaType) {
+  const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const json = await geminiFetch(`models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     body: JSON.stringify({
@@ -274,25 +275,6 @@ module.exports = async (req, res) => {
 
     if (payload.action === 'status') {
       return sendJson(res, 200, { ok: true, data: await receiptStatus(roomId) });
-    }
-
-    // 임시: 시험 서버에서 이 키로 쓸 수 있는 Gemini 모델 이름을 확인한다 (운영 배포 전에 지운다)
-    if (payload.action === 'models' && process.env.VERCEL_ENV === 'preview' && process.env.GEMINI_API_KEY) {
-      const list = await geminiFetch('models?pageSize=200', { method: 'GET' }, 15000);
-      const names = ((list && list.models) || [])
-        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map(m => m.name.replace(/^models\//, ''));
-      return sendJson(res, 200, { ok: true, data: { names } });
-    }
-    // 임시: 시험 서버에서 저장 없이 읽기만 해 본다 (운영 배포 전에 지운다)
-    if (payload.action === 'probe' && process.env.VERCEL_ENV === 'preview' && receiptProvider()) {
-      const started = Date.now();
-      try {
-        const read = payload.model ? await readReceiptGemini(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'), String(payload.model)) : await readReceipt(String(payload.image || ''), String(payload.mediaType || 'image/jpeg'));
-        return sendJson(res, 200, { ok: true, data: { provider: receiptProvider(), ms: Date.now() - started, read, title: read && !read.refused ? buildTitle(read) : null } });
-      } catch (err) {
-        return sendJson(res, 200, { ok: false, error: `${err.kind}: ${err.status}: ${err.message}` });
-      }
     }
 
     if (!receiptProvider()) {
