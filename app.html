@@ -169,6 +169,9 @@
     </div>
   </div>
 
+  <!-- 영수증·결제내역 확인 모달 (읽은 항목을 저장 전에 확인·수정) -->
+  <div id="receiptReviewModal" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-3"></div>
+
   <!-- 개선 의견·사용후기 요청 모달 (정산 결과 복사 뒤 한 번, 또는 하단 링크) -->
   <div id="feedbackModal" onclick="if (event.target === this) closeFeedbackModal()" class="fixed inset-0 bg-slate-900/40 z-40 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 sm:p-6 fade-in">
@@ -224,7 +227,7 @@ const state = {
   collapsedGroups: {},
   useDate: false,         // 새 지출에 날짜·시간을 붙일지. 기본은 꺼짐이고, 한 번 켜면 방을 나갈 때까지 유지한다
   lastDate: '',           // 직전에 입력한 날짜(YYYY-MM-DD). 다음 지출의 기본값으로 쓴다
-  receipt: { enabled: false, left: null, busy: '' }, // 영수증 사진으로 추가하기 (서버에 AI 키가 있을 때만 켜짐)
+  receipt: { enabled: false, left: null, busy: '', review: null }, // 영수증·결제내역 사진으로 추가하기 (서버가 열어 둘 때만 켜짐)
   form: {
     title: '',
     payments: [{ participantId: '', amount: '' }],
@@ -860,7 +863,8 @@ function leaveRoom(focusCreate = false) {
   state.collapsedGroups = {};
   state.useDate = false;
   state.lastDate = '';
-  state.receipt = { enabled: false, left: null, busy: '' };
+  closeReceiptReview();
+  state.receipt = { enabled: false, left: null, busy: '', review: null };
   updateBrowserUrl('', false);
   render();
   trackPageView('home');
@@ -1041,48 +1045,37 @@ function openReceiptPicker() {
   if (input) input.click();
 }
 
+const RECEIPT_MAX_FILES = 10;
+
 async function handleReceiptFiles(input) {
-  const files = Array.from(input.files || []);
+  let files = Array.from(input.files || []);
   input.value = '';
   if (files.length === 0 || state.receipt.busy) return;
   syncFormFromDom();
-
-  const payerId = resolveId(state.form.payments[0] && state.form.payments[0].participantId);
-  if (!payerId || String(payerId).startsWith('tmp_')) {
-    return alert('결제자를 먼저 선택해 주세요. 영수증 금액은 선택된 결제자가 낸 것으로 들어갑니다.');
+  if (files.length > RECEIPT_MAX_FILES) {
+    if (!confirm(`한 번에 ${RECEIPT_MAX_FILES}장까지 읽을 수 있습니다. 앞의 ${RECEIPT_MAX_FILES}장만 읽을까요?`)) return;
+    files = files.slice(0, RECEIPT_MAX_FILES);
   }
-  const splitTargets = state.form.splitTargets.map(resolveId).filter(id => !String(id).startsWith('tmp_'));
-  if (state.receipt.left !== null && files.length > state.receipt.left) {
-    if (state.receipt.left === 0) return alert('오늘은 이 방에서 영수증을 더 추가할 수 없습니다. 직접 입력해 주세요.');
-    if (!confirm(`오늘 남은 장수는 ${state.receipt.left}장입니다. 앞의 ${state.receipt.left}장만 추가할까요?`)) return;
-    files.length = state.receipt.left;
+  if (state.receipt.left === 0) {
+    return alert('오늘은 이 방에서 영수증으로 더 추가할 수 없습니다. 직접 입력해 주세요.');
   }
 
   // 아직 저장 중인 작업(참여자 추가 등)이 있으면 끝난 뒤에 시작한다
   if (pendingSyncCount > 0) await syncQueue;
 
   const roomId = state.roomId;
-  let added = 0;
+  const candidates = [];
   const failures = [];
   for (let i = 0; i < files.length; i++) {
-    state.receipt.busy = files.length > 1 ? `영수증 읽는 중… (${i + 1}/${files.length})` : '영수증 읽는 중…';
+    state.receipt.busy = files.length > 1 ? `사진 읽는 중… (${i + 1}/${files.length})` : '사진 읽는 중…';
     syncFormFromDom();
     render();
     try {
       const image = await shrinkImage(files[i]);
-      const data = await receiptApi({
-        roomId,
-        image: image.data,
-        mediaType: image.mediaType,
-        payerId,
-        splitTargets
-      });
+      const data = await receiptApi({ action: 'read', roomId, image: image.data, mediaType: image.mediaType });
       if (state.roomId !== roomId) break;
-      state.expenses.push(data.expense);
-      state.receipt.left = data.left;
-      added++;
-      const savedDate = parseExpenseDate(data.expense.title);
-      if (savedDate) state.lastDate = toInputDate(savedDate.month, savedDate.day);
+      if (typeof data.left === 'number') state.receipt.left = data.left;
+      (data.candidates || []).forEach(c => candidates.push({ ...c, photo: i + 1 }));
     } catch (err) {
       failures.push(files.length > 1 ? `${i + 1}번째 사진: ${err.message}` : err.message);
       // 한도·서버 문제는 남은 사진도 똑같이 실패하므로 멈춘다
@@ -1093,11 +1086,196 @@ async function handleReceiptFiles(input) {
   state.receipt.busy = '';
   syncFormFromDom();
   render();
-  trackEvent('receipt_added', { added, failed: failures.length });
-  if (failures.length > 0) {
-    alert(`${added > 0 ? `${added}장을 추가했습니다.\n\n` : ''}추가하지 못한 사진:\n${failures.join('\n')}`);
-  } else if (added > 0) {
-    showToast(`📷 영수증 ${added}장을 추가했습니다. 내용이 맞는지 확인해 주세요.`);
+  trackEvent('receipt_read', { photos: files.length, found: candidates.length, failed: failures.length });
+  if (state.roomId !== roomId) return;
+  if (candidates.length === 0) {
+    alert(`추가할 결제 내역을 찾지 못했습니다.${failures.length ? `\n\n${failures.join('\n')}` : ''}`);
+    return;
+  }
+  openReceiptReview(candidates, failures, files.length);
+}
+
+/** 이미 같은 날짜·금액의 지출이 있으면 그 지출을 돌려준다 (중복 추가 방지용 표시) */
+function findSimilarExpense(title, amount, others) {
+  const d = parseExpenseDate(title);
+  return others.find(ex => {
+    const total = ex.payments.reduce((s, p) => s + p.amount, 0);
+    if (total !== amount) return false;
+    const e = parseExpenseDate(ex.title);
+    if (!d || !e) return true;
+    return d.month === e.month && d.day === e.day;
+  }) || null;
+}
+
+function openReceiptReview(candidates, failures, photoCount) {
+  const payerId = resolveId(state.form.payments[0] && state.form.payments[0].participantId) || (state.participants[0] && state.participants[0].id) || '';
+  const targets = state.form.splitTargets.map(resolveId);
+  const seen = [];
+  const items = candidates.map(c => {
+    const amount = c.isKrw ? c.amount : 0;
+    let note = '';
+    if (!c.isKrw) {
+      note = `${formatWon(c.amount).replace('원', '')} ${c.currency} — 원화가 아니에요. 원화 금액을 적으면 추가할 수 있어요.`;
+    } else {
+      const similar = findSimilarExpense(c.title, amount, state.expenses)
+        || findSimilarExpense(c.title, amount, seen);
+      if (similar) note = `이미 비슷한 지출이 있어요: ${similar.title}`;
+    }
+    const item = { title: c.title, amount, payerId, targets: [...targets], include: c.isKrw && amount > 0 && !note, note, photo: c.photo };
+    if (c.isKrw && amount > 0) seen.push({ title: c.title, payments: [{ amount }] });
+    return item;
+  });
+  state.receipt.review = { items, failures, photoCount };
+  renderReceiptReview();
+  const modal = document.getElementById('receiptReviewModal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeReceiptReview() {
+  const modal = document.getElementById('receiptReviewModal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+    modal.innerHTML = '';
+  }
+  state.receipt.review = null;
+}
+
+function renderReceiptReview() {
+  const modal = document.getElementById('receiptReviewModal');
+  const review = state.receipt.review;
+  if (!modal || !review) return;
+  const people = state.participants;
+  const rows = review.items.map((it, idx) => `
+    <div class="rv-row p-3 rounded-xl border ${it.include ? 'border-indigo-200 bg-indigo-50/40' : 'border-slate-200'}" data-idx="${idx}">
+      <div class="flex items-start gap-2">
+        <input type="checkbox" class="rv-include mt-2 w-4 h-4 accent-indigo-600 shrink-0" ${it.include ? 'checked' : ''} onchange="updateReceiptReviewCount()" aria-label="이 항목 추가" />
+        <div class="min-w-0 flex-1 space-y-2">
+          <input type="text" class="rv-title w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm" value="${escapeHtml(it.title)}" maxlength="120" aria-label="항목명" />
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-600">
+            <label class="inline-flex items-center gap-1">
+              <input type="text" inputmode="numeric" class="rv-amount w-24 px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm text-right" value="${it.amount ? it.amount : ''}" placeholder="원화 금액" oninput="handleReceiptAmountInput(this)" aria-label="금액(원)" />원
+            </label>
+            <label class="inline-flex items-center gap-1">결제
+              <select class="rv-payer px-1.5 py-1 rounded-md border border-slate-300 text-xs bg-white">
+                ${people.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === it.payerId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-600">
+            <span class="inline-flex flex-wrap items-center gap-1">대상
+              ${people.map(p => `
+                <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-200 bg-white cursor-pointer">
+                  <input type="checkbox" class="rv-target accent-indigo-600" value="${escapeHtml(p.id)}" ${it.targets.includes(p.id) ? 'checked' : ''} />
+                  ${colorDot(participantColor(p.id))}${escapeHtml(p.name)}
+                </label>`).join('')}
+            </span>
+          </div>
+          ${it.note ? `<div class="text-[11px] text-amber-700 break-keep">⚠ ${escapeHtml(it.note)}</div>` : ''}
+          ${review.photoCount > 1 ? `<div class="text-[10px] text-slate-400">${it.photo}번째 사진</div>` : ''}
+        </div>
+      </div>
+    </div>
+  `).join('');
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl shadow-xl max-w-xl w-full p-4 sm:p-5 fade-in max-h-[92vh] flex flex-col">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">📷 ${review.photoCount > 1 ? `사진 ${review.photoCount}장에서 ` : ''}${review.items.length}건을 찾았어요</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5 break-keep">추가할 항목을 체크하고, 이름·금액·결제자·정산 대상을 확인해 주세요.${state.receipt.left !== null ? ` 오늘 ${state.receipt.left}건 더 추가할 수 있어요.` : ''}</p>
+        </div>
+        <button type="button" onclick="closeReceiptReview()" class="text-slate-400 hover:text-slate-600 text-xl font-bold leading-none">&times;</button>
+      </div>
+      ${review.failures.length ? `
+        <div class="mt-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed">
+          읽지 못한 사진: ${review.failures.map(escapeHtml).join(' / ')}
+        </div>` : ''}
+      <div class="mt-2 flex justify-end">
+        <button type="button" onclick="toggleAllReceiptReview()" class="text-xs text-indigo-600 font-semibold hover:underline">전체 선택 / 해제</button>
+      </div>
+      <div id="receiptReviewList" class="mt-2 space-y-2 overflow-y-auto min-h-0 flex-1 pr-1">${rows}</div>
+      <div class="mt-3 pt-3 border-t border-slate-100 flex justify-end gap-2">
+        <button type="button" onclick="closeReceiptReview()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold">취소</button>
+        <button id="receiptReviewSave" type="button" onclick="saveReceiptReview()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50"></button>
+      </div>
+    </div>
+  `;
+  updateReceiptReviewCount();
+}
+
+function updateReceiptReviewCount() {
+  const modal = document.getElementById('receiptReviewModal');
+  const btn = document.getElementById('receiptReviewSave');
+  if (!modal || !btn) return;
+  let count = 0;
+  modal.querySelectorAll('.rv-row').forEach(row => {
+    const on = row.querySelector('.rv-include').checked;
+    if (on) count++;
+    row.classList.toggle('border-indigo-200', on);
+    row.classList.toggle('bg-indigo-50/40', on);
+    row.classList.toggle('border-slate-200', !on);
+  });
+  btn.textContent = count > 0 ? `선택한 ${count}건 추가` : '추가할 항목을 선택하세요';
+  btn.disabled = count === 0;
+}
+
+function toggleAllReceiptReview() {
+  const boxes = Array.from(document.querySelectorAll('#receiptReviewModal .rv-include'));
+  const turnOn = boxes.some(b => !b.checked);
+  boxes.forEach(b => { b.checked = turnOn; });
+  updateReceiptReviewCount();
+}
+
+/** 금액 칸: 숫자만 남기고, 금액을 적으면 그 항목을 자동으로 체크한다 */
+function handleReceiptAmountInput(input) {
+  const digits = input.value.replace(/[^0-9]/g, '');
+  input.value = digits;
+  const row = input.closest('.rv-row');
+  if (row && digits && Number(digits) > 0) row.querySelector('.rv-include').checked = true;
+  updateReceiptReviewCount();
+}
+
+async function saveReceiptReview() {
+  const modal = document.getElementById('receiptReviewModal');
+  const btn = document.getElementById('receiptReviewSave');
+  if (!modal || !state.receipt.review) return;
+  const expenses = [];
+  const rows = Array.from(modal.querySelectorAll('.rv-row'));
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row.querySelector('.rv-include').checked) continue;
+    const title = row.querySelector('.rv-title').value.trim();
+    const amount = Number(row.querySelector('.rv-amount').value.replace(/[^0-9]/g, ''));
+    const payerId = row.querySelector('.rv-payer').value;
+    const splitTargets = Array.from(row.querySelectorAll('.rv-target')).filter(c => c.checked).map(c => c.value);
+    if (!title) return alert(`${i + 1}번째 항목의 이름을 적어 주세요.`);
+    if (!Number.isInteger(amount) || amount <= 0) return alert(`${i + 1}번째 항목의 금액을 원 단위로 적어 주세요.`);
+    if (splitTargets.length === 0 && !confirm(`${i + 1}번째 항목(${title})은 정산 대상이 0명입니다. 그대로 추가할까요?`)) return;
+    expenses.push({ title, amount, payerId: resolveId(payerId), splitTargets: splitTargets.map(resolveId) });
+  }
+  if (expenses.length === 0) return;
+  if (expenses.some(e => String(e.payerId).startsWith('tmp_') || e.splitTargets.some(id => String(id).startsWith('tmp_')))) {
+    return alert('참여자 저장이 끝나지 않았습니다. 잠시 뒤 다시 눌러 주세요.');
+  }
+
+  btn.disabled = true;
+  btn.textContent = '추가하는 중…';
+  try {
+    const data = await receiptApi({ action: 'save', roomId: state.roomId, expenses });
+    (data.expenses || []).forEach(ex => state.expenses.push(ex));
+    if (typeof data.left === 'number') state.receipt.left = data.left;
+    const last = [...(data.expenses || [])].reverse().map(ex => parseExpenseDate(ex.title)).find(Boolean);
+    if (last) state.lastDate = toInputDate(last.month, last.day);
+    closeReceiptReview();
+    syncFormFromDom();
+    render();
+    showToast(`📷 ${expenses.length}건을 추가했습니다.`);
+    trackEvent('receipt_added', { added: expenses.length });
+  } catch (err) {
+    alert(err.message);
+    updateReceiptReviewCount();
   }
 }
 
@@ -2269,7 +2447,7 @@ function render() {
                   ${state.receipt.busy ? escapeHtml(state.receipt.busy) : '📷 영수증·결제 내역 사진으로 추가'}
                 </button>
                 <p class="text-[11px] text-slate-400 mt-1 break-keep">
-                  아래에서 선택한 결제자·정산 대상으로 바로 추가됩니다. 원화만 읽습니다.${state.receipt.left !== null ? ` 오늘 ${state.receipt.left}장 남음.` : ''}
+                  영수증·카드 앱 내역 캡처를 한 번에 10장까지 읽고, 추가하기 전에 항목과 결제자·정산 대상을 확인할 수 있어요.${state.receipt.left !== null ? ` 오늘 ${state.receipt.left}건 더 추가 가능.` : ''}
                 </p>
               </div>
             ` : !state.editingExpenseId ? `
