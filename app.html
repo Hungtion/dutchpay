@@ -1680,9 +1680,9 @@ function render() {
   const timeline = buildExpenseTimeline(state.expenses);
   const payerGroups = buildPayerGroups(state.expenses, state.participants);
   const expenseViews = [
+    { id: 'list', label: '입력순' },
     ...(timeline.eligible ? [{ id: 'timeline', label: '일자별' }] : []),
-    ...(payerGroups.eligible ? [{ id: 'payer', label: '결제자별' }] : []),
-    { id: 'list', label: '입력순' }
+    ...(payerGroups.eligible ? [{ id: 'payer', label: '결제자별' }] : [])
   ];
   // 고른 보기를 더는 쓸 수 없게 되면(예: 결제자가 1명으로 줄어듦) 기본 보기로 돌아간다
   const expenseView = expenseViews.some(v => v.id === state.expenseView)
